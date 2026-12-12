@@ -15,11 +15,12 @@ from PIL import Image
 
 from .chord_diagram import clear_overlay_caches as _clear_diagram_overlay_caches
 from .chord_diagram import draw_capo_badge, draw_chord_legend
-from .layout import ImageSegment, build_image_timeline, build_scene
+from .layout import ImageSegment, _plausible_line_end, build_image_timeline, build_scene
 from .models import ChordTrack, LyricLine, current_chord_at
 from .render import (
     ACCENT_COLOR, DIM_TEXT_COLOR, FRAME_SIZE, apply_ken_burns, crossfade_backgrounds, draw_chord_bar, draw_countdown,
-    draw_like_subscribe, draw_scene, draw_support_overlay, ken_burns_preset_for_key,
+    draw_like_subscribe, draw_scene, draw_support_note, draw_support_overlay, ken_burns_preset_for_key,
+    SupportNoteState, support_note_state,
 )
 from .render import clear_overlay_caches as _clear_render_overlay_caches
 
@@ -319,6 +320,18 @@ class _BackgroundCache:
         return image
 
 
+def lyric_screen_window(lines: list[LyricLine], duration: float, preview_lead: float) -> tuple[float, float]:
+    """(when the first lyric comes on screen, when the last one leaves it), in song seconds, by build_scene's own
+    rules: the first line shows `preview_lead` seconds before it is sung (an untimed first line shows at once), and
+    the last disappears at its plausible end (an untimed last line stays to the end)."""
+    if not lines:
+        return duration, duration
+    shown_at = 0.0 if lines[0].start_time is None else lines[0].start_time - preview_lead
+    ends = [end for end in (_plausible_line_end(line) for line in lines) if end is not None]
+    last_end = duration if lines[-1].start_time is None or not ends else max(ends)
+    return shown_at, last_end
+
+
 def assemble_video(
     lines: list[LyricLine],
     chord_track: ChordTrack,
@@ -353,6 +366,7 @@ def assemble_video(
     image_transition_seconds: float = 0.25,
     lyric_preview_lead_seconds: float = 3.0,
     support_overlay_text: str = "",
+    support_overlay_subtext: str = "",
     support_overlay_scale: float = 1.0,
     support_overlay_lead_seconds: float = 20.0,
     show_like_subscribe: bool = False,
@@ -428,6 +442,15 @@ def assemble_video(
         return countdown_key_cache["key"]
 
     first_chord_start = next((e.start for e in chord_track.events if e.label not in ("N", "X")), 0.0)
+    lyrics_shown_at, lyrics_end = lyric_screen_window(lines, duration, lyric_preview_lead_seconds)
+
+    def support_note(T: float) -> SupportNoteState:
+        if not support_overlay_text.strip():
+            return SupportNoteState("", 0.0)
+        return support_note_state(
+            T, countdown=countdown_duration, duration=duration, lyrics_shown_at=lyrics_shown_at,
+            lyrics_end=lyrics_end, corner_lead_seconds=support_overlay_lead_seconds,
+        )
 
     def make_frame(T: float):
         # T is the OUTER video's own timeline, which runs countdown_duration longer than the song itself -- song_t < 0
@@ -489,6 +512,12 @@ def assemble_video(
             frame, capo, font_path, frame_size=frame_size, accent_color=accent_color, text_color=text_color,
             panel_color=panel_color, panel_alpha=chord_diagram_panel_alpha,
         )
+        note = support_note(T)
+        if note.place in ("start", "end"):
+            frame = draw_support_note(
+                frame, support_overlay_text, support_overlay_subtext, font_path, place=note.place, alpha=note.alpha,
+                frame_size=frame_size, accent_color=accent_color, panel_color=panel_color, scale=support_overlay_scale,
+            )
         if in_countdown:
             frame = draw_countdown(frame, countdown_beats - min(countdown_beats - 1, int(T / beat_duration)), font_path,
                                    frame_size=frame_size, accent_color=accent_color)
@@ -498,20 +527,21 @@ def assemble_video(
                     panel_color=panel_color, scale=support_overlay_scale,
                 )
             return np.array(frame)
-        # Owner request, 2026-09-11: only the last support_overlay_lead_seconds
-        # before the song ends -- not the whole video, and never the
-        # countdown/intro (that branch returns above and never reaches here).
-        if song_t >= duration - support_overlay_lead_seconds:
+        # The small corner label (owner, 2026-09-11: the last support_overlay_lead_seconds, never the count-in) is,
+        # since 2026-12-12, only for a song sung right up to its end: otherwise the big note above takes its place.
+        corner = note.place == "corner"
+        if corner:
             frame = draw_support_overlay(
                 frame, support_overlay_text, font_path,
                 frame_size=frame_size, accent_color=accent_color, panel_color=panel_color,
-                scale=support_overlay_scale,
+                scale=support_overlay_scale, subtext=support_overlay_subtext,
             )
         if show_like_subscribe and like_subscribe_lead_seconds > 0 and song_t >= duration - like_subscribe_lead_seconds:
             frame = draw_like_subscribe(
                 frame, song_t - (duration - like_subscribe_lead_seconds), like_subscribe_lead_seconds, font_path,
                 frame_size=frame_size, benefit_text=like_subscribe_text, panel_color=panel_color,
-                scale=support_overlay_scale, support_text=support_overlay_text,
+                scale=support_overlay_scale, support_text=support_overlay_text if corner else "",
+                support_subtext=support_overlay_subtext if corner else "",
             )
         return np.array(frame)
 

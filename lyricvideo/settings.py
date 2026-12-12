@@ -77,6 +77,8 @@ class Settings:
     # descriptions saying "link in description" with no real link anywhere).
     support_overlay_text: str = ""  # "" = the in-video overlay is disabled -- on-screen
                                      # wording only, e.g. "Support: link in description"
+    support_overlay_subtext: str = ""  # the big support note's smaller white second line (owner, 2026-12-12: the
+                                        # gear links' commission -- the FTC wants it said in the video too)
     support_overlay_size: int = 100  # percent -- 100 = default box size, matches chord_legend_size
     support_overlay_lead_seconds: float = 20.0  # the in-video overlay only shows during this
                                                  # many seconds before the song ends -- not the
@@ -191,6 +193,7 @@ class Settings:
             "image_transition_seconds": self.image_transition_seconds,
             "lyric_preview_lead_seconds": self.lyric_preview_lead_seconds,
             "support_overlay_text": self.support_overlay_text,
+            "support_overlay_subtext": self.support_overlay_subtext,
             "support_overlay_scale": self.support_overlay_size / 100.0,
             "support_overlay_lead_seconds": self.support_overlay_lead_seconds,
             "countdown_seconds": self.countdown_seconds,

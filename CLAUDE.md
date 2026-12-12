@@ -167,16 +167,16 @@ the flagged backlog (below). Specs/plans live in `docs/superpowers/`. History: `
    FreeType faces across threads).
    - **Atomic output**: renders to `<name>.mp4.rendering` (temp audio `.rendering-audio.m4a` beside it, never the
      CWD), reads the picture length back (`_check_rendered_video`, ffmpeg stream copy), then `os.replace`s. A failed
-     or killed render keeps the previous video and never leaves a cut-short mp4; `.rendering*` leftovers
-     are never listed and are replaced next render. `rendered_stream_seconds(path)` -> (picture s, audio s)
+     or killed render keeps the previous video, never a cut-short mp4; `.rendering*` leftovers are never listed
+     and are replaced next render. `rendered_stream_seconds(path)` -> (picture s, audio s)
      via `_frame_count_from_report()` (`frame=`, else `time=` x `fps`: some builds print no `frame=`). libx265 gets
      `-pix_fmt yuv420p -tag:v hvc1`. `AudioFileClip` is closed in a `finally`.
    - Backgrounds: `_BackgroundCache` (LRU of 4 keyed by the real file, pre-scaled). A missing key shows the nearest
      existing picture in timeline order (previous first), else any of the song's; an undecodable one warns once and
      does the same, else the fallback colour. Swaps crossfade over `Settings.image_transition_seconds` (0.25 s, <=40%
-     of either segment), the outgoing image frozen at its own Ken Burns progress.
-   - Overlays (legend, CAPO badge, Key/BPM, support overlay, countdown) are lru_cached patches composited over their
-     own box (`render.overlay_patch`/`composite_patch`), cleared when a render ends.
+     of either segment), the outgoing one frozen at its own Ken Burns progress.
+   - Overlays (legend, CAPO, Key/BPM, support note, countdown): lru_cached patches composited over their own box
+     (`render.overlay_patch`/`composite_patch`), cleared when a render ends.
    - Legend: one diagram per unique chord (`pipeline.ordered_unique_chords()`), upper-left, current one highlighted.
      `chord_shapes.py` covers 12 roots x 5 qualities (sharp and flat names) from `tombatossals/chords-db` (MIT), except
      hand-picked Em7 022030. `chord_diagram._legend_layout()` sizes from the chord count: <=2 rows, <=0.35h including
@@ -195,12 +195,11 @@ the flagged backlog (below). Specs/plans live in `docs/superpowers/`. History: `
    - `layout.build_image_timeline()`: one segment per sung line; in gaps one per instrumental chord, short ones merged
      forward to `Settings.image_min_hold_seconds` (2.0), boundaries always real chord onsets; a too-short gap holds
      the prior image; Ken Burns paces to the block.
-   - Lane labels shrink to 18 pt (`_lane_label_font`) else are omitted (`_lane_label_visible`). No title/artist text
-     in the frame.
-   - `render.draw_support_overlay()`: `Settings.support_overlay_text` (blank = off) in the last
-     `support_overlay_lead_seconds` (20) only, upper-right, top at max(110, Key/BPM bottom + 14). The separate
-     `support_description_text` is a description TEMPLATE (above / `{description}` / below; `assemble_description`)
-     Order: description, key note, tip/thank-you.
+   - Lane labels shrink to 18 pt (`_lane_label_font`) else drop (`_lane_label_visible`). No title/artist in frame.
+   - Support note (`draw_support_note`): `support_overlay_text` (blank = off) + `_subtext`, under the count-in
+     box till lyrics show (<=15 s), centered after the last (`lyric_screen_window`); a gap <5 s: corner label
+     (`draw_support_overlay`), last `support_overlay_lead_seconds`. `support_description_text`: description
+     TEMPLATE (above/`{description}`/below, `assemble_description`): description, key note, tips.
      `scripts/update_support_description.py` re-renders into this order (bodies under `READY_CHARS`, 200).
 
 ## EASY CHORD versions

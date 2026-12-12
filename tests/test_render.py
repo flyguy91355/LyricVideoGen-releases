@@ -694,3 +694,147 @@ def test_draw_chord_bar_key_label_overrides_the_tracks_own_key_in_the_badge(test
     overridden = np.array(draw_chord_bar(bg, shape_track, t=0.5, font_path=test_font_path, key_label="F# major"))
     real = np.array(draw_chord_bar(bg, real_track, t=0.5, font_path=test_font_path))
     assert np.array_equal(overridden, real)
+
+
+# --- The big support note: under the count-in until the lyrics show, centered after the last lyric (owner, 2026-12-12:
+# "this up in the corner is too easy to miss ... in the center of the screen in both the beginning and the end") -------
+
+def _note(T, *, countdown=4.0, duration=200.0, shown_at=20.0, lyrics_end=180.0, corner_lead=20.0):
+    from lyricvideo.render import support_note_state
+    return support_note_state(T, countdown=countdown, duration=duration, lyrics_shown_at=shown_at,
+                              lyrics_end=lyrics_end, corner_lead_seconds=corner_lead)
+
+
+def test_the_support_note_shows_from_the_count_in_until_the_first_lyric_appears():
+    assert _note(0.0, shown_at=6.0).place == "start"
+    assert _note(0.0, shown_at=6.0).alpha == 1.0
+    assert _note(9.9, shown_at=6.0).place == "start"            # count-in 4 s + 6 s of intro = gone at 10 s
+    assert _note(10.0, shown_at=6.0).place == ""
+
+
+def test_the_support_note_at_the_start_never_lasts_past_15_seconds():
+    assert _note(14.9, shown_at=60.0).place == "start"
+    assert _note(15.0, shown_at=60.0).place == ""
+
+
+def test_the_support_note_skips_the_start_when_the_lyrics_already_show_in_the_count_in():
+    assert _note(0.0, shown_at=0.0).place == ""
+    assert _note(2.0, shown_at=-1.5).place == ""
+
+
+def test_the_support_note_fades_out_at_the_start_and_in_at_the_end():
+    assert 0.0 < _note(9.8, shown_at=6.0).alpha < 1.0
+    end_starts = 4.0 + 180.0 + 0.5
+    assert _note(end_starts - 0.01).place == ""
+    assert 0.0 <= _note(end_starts).alpha < 0.1
+    assert _note(end_starts + 1.0).alpha == 1.0
+
+
+def test_the_support_note_shows_centered_from_just_after_the_last_lyric_to_the_end():
+    assert _note(4.0 + 180.4).place == ""
+    assert _note(4.0 + 181.0).place == "end"
+    assert _note(4.0 + 199.9).place == "end"
+    assert _note(4.0 + 100.0).place == ""
+
+
+def test_the_support_note_falls_back_to_the_corner_when_the_lyrics_run_into_the_last_5_seconds():
+    assert _note(4.0 + 175.0, lyrics_end=196.0).place == ""        # the corner keeps its last-20-seconds rule
+    assert _note(4.0 + 181.0, lyrics_end=196.0).place == "corner"
+    assert _note(4.0 + 199.0, lyrics_end=196.0).place == "corner"
+
+
+def _note_rows_and_cols(frame, bg):
+    changed = (np.array(frame).astype(int) != np.array(bg).astype(int)).any(axis=2)
+    rows, cols = np.where(changed)
+    return rows.min(), rows.max(), cols.min(), cols.max()
+
+
+def test_the_start_note_sits_between_the_count_in_box_and_the_chord_bar(test_font_path):
+    from lyricvideo.render import draw_support_note
+    bg = Image.new("RGB", FRAME_SIZE, (20, 20, 20))
+    frame = draw_support_note(bg, "Tips & gear links in the description",
+                              "I earn a small commission on gear bought through them", test_font_path, place="start")
+    top, bottom, left, right = _note_rows_and_cols(frame, bg)
+    count_box_bottom = FRAME_SIZE[1] // 2 + int(FRAME_SIZE[1] * 0.12) // 2
+    assert top > count_box_bottom
+    assert bottom < CHORD_BOX[1]
+    assert abs((left + right) / 2 - FRAME_SIZE[0] / 2) <= 2
+
+
+def test_the_start_note_still_clears_the_chord_bar_when_made_bigger_or_at_720p(test_font_path):
+    from lyricvideo.render import draw_support_note
+    for size, scale in (((1920, 1080), 2.0), ((1280, 720), 1.0)):
+        bg = Image.new("RGB", size, (20, 20, 20))
+        frame = draw_support_note(bg, "Tips & gear links in the description", "I earn a small commission",
+                                  test_font_path, place="start", frame_size=size, scale=scale)
+        top, bottom, _, _ = _note_rows_and_cols(frame, bg)
+        assert top > size[1] // 2 + int(size[1] * 0.12) // 2
+        assert bottom < compute_chord_bar_layout(size)["chord_box"][1]
+
+
+def test_the_end_note_is_centered_on_the_screen(test_font_path):
+    from lyricvideo.render import draw_support_note
+    bg = Image.new("RGB", FRAME_SIZE, (20, 20, 20))
+    frame = draw_support_note(bg, "Tips & gear links in the description",
+                              "I earn a small commission on gear bought through them", test_font_path, place="end")
+    top, bottom, left, right = _note_rows_and_cols(frame, bg)
+    assert abs((top + bottom) / 2 - FRAME_SIZE[1] / 2) <= 2
+    assert abs((left + right) / 2 - FRAME_SIZE[0] / 2) <= 2
+    assert bottom < CHORD_BOX[1]
+
+
+def test_the_note_is_much_bigger_than_the_old_corner_label(test_font_path):
+    from lyricvideo.render import draw_support_note
+    bg = Image.new("RGB", FRAME_SIZE, (0, 0, 0))
+    text = "Tips & gear links in the description"
+    _, _, left, right = _note_rows_and_cols(draw_support_note(bg, text, "", test_font_path, place="end"), bg)
+    _, _, c_left, c_right = _note_rows_and_cols(draw_support_overlay(bg, text, test_font_path), bg)
+    assert (right - left) > 1.5 * (c_right - c_left)
+
+
+def test_the_note_draws_its_second_line_in_white_under_the_first(test_font_path):
+    from lyricvideo.render import draw_support_note
+    bg = Image.new("RGB", FRAME_SIZE, (0, 0, 0))
+    one = draw_support_note(bg, "Tips & gear links in the description", "", test_font_path, place="end")
+    two = draw_support_note(bg, "Tips & gear links in the description", "I earn a small commission", test_font_path,
+                            place="end")
+    t1, b1, _, _ = _note_rows_and_cols(one, bg)
+    t2, b2, _, _ = _note_rows_and_cols(two, bg)
+    assert (b2 - t2) > (b1 - t1) + 20
+    assert (np.array(two) >= 250).all(axis=2).any()                 # white text
+
+
+def test_the_note_is_a_noop_with_blank_text_or_zero_alpha(test_font_path):
+    from lyricvideo.render import draw_support_note
+    bg = Image.new("RGB", FRAME_SIZE, (20, 20, 20))
+    assert np.array_equal(np.array(draw_support_note(bg, "", "x", test_font_path, place="end")), np.array(bg))
+    assert np.array_equal(
+        np.array(draw_support_note(bg, "Tips", "x", test_font_path, place="end", alpha=0.0)), np.array(bg))
+
+
+def test_a_faded_note_is_fainter_than_a_full_one(test_font_path):
+    from lyricvideo.render import draw_support_note
+    bg = Image.new("RGB", FRAME_SIZE, (0, 0, 0))
+    full = np.array(draw_support_note(bg, "Tips", "", test_font_path, place="end")).sum()
+    half = np.array(draw_support_note(bg, "Tips", "", test_font_path, place="end", alpha=0.5)).sum()
+    assert 0 < half < full
+
+
+def test_the_corner_label_carries_the_second_line_too(test_font_path):
+    bg = Image.new("RGB", FRAME_SIZE, (20, 20, 20))
+    t1, b1, _, _ = _note_rows_and_cols(draw_support_overlay(bg, "Tips & gear links", test_font_path), bg)
+    t2, b2, _, _ = _note_rows_and_cols(
+        draw_support_overlay(bg, "Tips & gear links", test_font_path, subtext="I earn a small commission"), bg)
+    assert t2 == t1 and b2 > b1 + 15
+
+
+def test_like_subscribe_sits_below_a_two_line_corner_label(test_font_path):
+    from lyricvideo.render import draw_like_subscribe
+    bg = Image.new("RGB", FRAME_SIZE, (20, 20, 20))
+    one, _, _, _ = _note_rows_and_cols(
+        draw_like_subscribe(bg, 2.0, 10.0, test_font_path, support_text="Tips"), bg)
+    two, _, _, _ = _note_rows_and_cols(
+        draw_like_subscribe(bg, 2.0, 10.0, test_font_path, support_text="Tips", support_subtext="I earn"), bg)
+    label_bottom = _note_rows_and_cols(
+        draw_support_overlay(bg, "Tips", test_font_path, subtext="I earn"), bg)[1]
+    assert two > one and two > label_bottom

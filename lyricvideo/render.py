@@ -138,6 +138,7 @@ def clear_overlay_caches() -> None:
     this when a render ends so a finished render's patches never stay in memory for the rest of the session."""
     _key_bpm_badge_patch.cache_clear()
     _support_overlay_patch.cache_clear()
+    _support_note_patch.cache_clear()
     _countdown_patch.cache_clear()
     _like_subscribe_patch.cache_clear()
 
@@ -618,6 +619,8 @@ _SUPPORT_OVERLAY_BASE_FONT_SIZE = 28
 _SUPPORT_OVERLAY_PAD_X = 16
 _SUPPORT_OVERLAY_PAD_Y = 10
 _SUPPORT_OVERLAY_ALPHA = 180  # semi-transparent -- a reminder, not a competing focal point
+_SUPPORT_OVERLAY_SUB_FONT_SIZE = 22  # the optional second line, white
+_SUPPORT_OVERLAY_SUB_GAP = 4
 
 
 def draw_support_overlay(
@@ -629,6 +632,7 @@ def draw_support_overlay(
     accent_color: tuple[int, int, int] = ACCENT_COLOR,
     panel_color: tuple[int, int, int] = (11, 18, 32),
     scale: float = 1.0,
+    subtext: str = "",
 ) -> Image.Image:
     """Small, unobtrusive upper-RIGHT watermark pointing viewers at an
     external support link (owner request, 2026-09-11) -- same rounded-box/
@@ -642,13 +646,31 @@ def draw_support_overlay(
     rendered video frame can be; this is purely a visual pointer to the
     real, clickable link in the description. A no-op (`frame` returned
     untouched) when `text` is blank, so a disabled overlay costs nothing.
-    Copy-on-write, matching every other draw_* here."""
+    Copy-on-write, matching every other draw_* here. `subtext` (blank = none) is a smaller white second line --
+    since 2026-12-12 this label is only the fallback for the big support note (draw_support_note), for a song sung
+    right up to its end, and it carries the note's commission line too."""
     if not text.strip():
         return frame
     patch = _support_overlay_patch(
-        text, font_path, frame.size, tuple(frame_size), tuple(accent_color), tuple(panel_color), scale,
+        text, subtext.strip(), font_path, frame.size, tuple(frame_size), tuple(accent_color), tuple(panel_color), scale,
     )
     return composite_patch(frame, patch)
+
+
+def _support_overlay_fonts(font_path: str, scale: float):
+    return (load_font(font_path, max(1, int(_SUPPORT_OVERLAY_BASE_FONT_SIZE * scale))),
+            load_font(font_path, max(1, int(_SUPPORT_OVERLAY_SUB_FONT_SIZE * scale))))
+
+
+def _support_overlay_height(subtext: str, font_path: str, scale: float) -> int:
+    """The corner label's box height: one line, or two when `subtext` is not blank."""
+    font, sub_font = _support_overlay_fonts(font_path, scale)
+    ascent, descent = font.getmetrics()
+    height = ascent + descent + 2 * int(_SUPPORT_OVERLAY_PAD_Y * scale)
+    if subtext.strip():
+        sub_ascent, sub_descent = sub_font.getmetrics()
+        height += int(_SUPPORT_OVERLAY_SUB_GAP * scale) + sub_ascent + sub_descent
+    return height
 
 
 def _support_overlay_top(frame_size: tuple[int, int]) -> int:
@@ -661,6 +683,7 @@ def _support_overlay_top(frame_size: tuple[int, int]) -> int:
 @lru_cache(maxsize=_OVERLAY_CACHE_SIZE)
 def _support_overlay_patch(
     text: str,
+    subtext: str,
     font_path: str,
     canvas_size: tuple[int, int],
     frame_size: tuple[int, int],
@@ -668,7 +691,6 @@ def _support_overlay_patch(
     panel_color: tuple[int, int, int],
     scale: float,
 ) -> tuple[Image.Image, tuple[int, int]] | None:
-    font_size = max(1, int(_SUPPORT_OVERLAY_BASE_FONT_SIZE * scale))
     pad_x = int(_SUPPORT_OVERLAY_PAD_X * scale)
     pad_y = int(_SUPPORT_OVERLAY_PAD_Y * scale)
     margin_x = int(_SUPPORT_OVERLAY_MARGIN_X * scale)
@@ -676,20 +698,149 @@ def _support_overlay_patch(
 
     overlay = Image.new("RGBA", canvas_size, (0, 0, 0, 0))
     draw = ImageDraw.Draw(overlay)
-    font = load_font(font_path, font_size)
+    font, sub_font = _support_overlay_fonts(font_path, scale)
 
-    text_w = draw.textlength(text, font=font)
+    text_w = max(draw.textlength(text, font=font), draw.textlength(subtext, font=sub_font) if subtext else 0)
     ascent, descent = font.getmetrics()
-    text_h = ascent + descent
 
     box_right = frame_size[0] - margin_x
     box_left = box_right - (text_w + 2 * pad_x)
     box_top = margin_top
-    box_bottom = margin_top + text_h + 2 * pad_y
+    box_bottom = margin_top + _support_overlay_height(subtext, font_path, scale)
 
     box = (box_left, box_top, box_right, box_bottom)
     draw.rounded_rectangle(box, radius=int(pad_y * 1.2), fill=(*panel_color, _SUPPORT_OVERLAY_ALPHA))
     draw.text((box_left + pad_x, box_top + pad_y), text, font=font, fill=(*accent_color, 255))
+    if subtext:
+        sub_y = box_top + pad_y + ascent + descent + int(_SUPPORT_OVERLAY_SUB_GAP * scale)
+        draw.text((box_left + pad_x, sub_y), subtext, font=sub_font, fill=(255, 255, 255, 255))
+    return overlay_patch(overlay)
+
+
+# --- The big support note (owner, 2026-12-12: "this up in the corner is too easy to miss ... in the center of the
+# screen in both the beginning and the end of the video", "of course after the lyrics end") --------------------------
+# Under the count-in box from the first frame until the first lyric comes on screen (never longer than 15 s), and
+# centered from just after the last lyric to the end. Two lines: Settings' support text in the accent colour, and a
+# smaller white second line (the gear links' commission: the FTC wants affiliate links mentioned in the video itself).
+# The small corner label (draw_support_overlay) is only the fallback for a song sung right up to its end.
+SUPPORT_NOTE_START_MAX_SECONDS = 15.0   # of the video: a long intro still loses the note after this
+SUPPORT_NOTE_END_GAP_SECONDS = 0.5      # after the last lyric leaves the screen, before the centered note comes in
+SUPPORT_NOTE_END_MIN_SECONDS = 5.0      # a shorter gap after the last lyric -> the corner label instead
+SUPPORT_NOTE_FADE_SECONDS = 0.4
+_SUPPORT_NOTE_FONT = 50                 # 1080p sizes; scaled with the frame height and Settings' overlay size
+_SUPPORT_NOTE_SUB_FONT = 30
+_SUPPORT_NOTE_PAD_X = 40
+_SUPPORT_NOTE_PAD_Y = 12
+_SUPPORT_NOTE_LINE_GAP = 8
+_SUPPORT_NOTE_MARGIN = 8                # clear rows to the count-in box above it and the chord bar below it
+_SUPPORT_NOTE_ALPHA = 225
+
+
+class SupportNoteState(NamedTuple):
+    place: str     # "start" (under the count-in box), "end" (centered), "corner" (the small label), "" (none)
+    alpha: float   # 0..1
+
+
+def support_note_state(
+    T: float, *, countdown: float, duration: float, lyrics_shown_at: float, lyrics_end: float,
+    corner_lead_seconds: float,
+) -> SupportNoteState:
+    """Where the support note is `T` seconds into the video (count-in included). `lyrics_shown_at`/`lyrics_end` are
+    song seconds: when the first lyric comes on screen (<= 0: already in the count-in, so no start note) and when the
+    last one leaves it. Fades out at the start's end and in at the end's start. Pure, for tests."""
+    start_end = 0.0 if lyrics_shown_at <= 0 else min(countdown + lyrics_shown_at, SUPPORT_NOTE_START_MAX_SECONDS)
+    if T < start_end:
+        return SupportNoteState("start", min(1.0, (start_end - T) / SUPPORT_NOTE_FADE_SECONDS))
+    end_start = countdown + lyrics_end + SUPPORT_NOTE_END_GAP_SECONDS
+    if countdown + duration - end_start >= SUPPORT_NOTE_END_MIN_SECONDS:
+        if T >= end_start:
+            return SupportNoteState("end", min(1.0, (T - end_start) / SUPPORT_NOTE_FADE_SECONDS))
+        return SupportNoteState("", 0.0)
+    if T - countdown >= duration - corner_lead_seconds:
+        return SupportNoteState("corner", 1.0)
+    return SupportNoteState("", 0.0)
+
+
+def draw_support_note(
+    frame: Image.Image,
+    text: str,
+    subtext: str,
+    font_path: str,
+    *,
+    place: str,
+    alpha: float = 1.0,
+    frame_size: tuple[int, int] = FRAME_SIZE,
+    accent_color: tuple[int, int, int] = ACCENT_COLOR,
+    panel_color: tuple[int, int, int] = (11, 18, 32),
+    scale: float = 1.0,
+) -> Image.Image:
+    """The big support note: `place` "start" = just under the count-in box (shrunk to fit above the chord bar), "end" =
+    centered. `text` blank or `alpha` 0 -> `frame` untouched. Copy-on-write like every draw_* here."""
+    alpha_q = round(max(0.0, min(1.0, alpha)) * 16)
+    if not text.strip() or alpha_q == 0:
+        return frame
+    patch = _support_note_patch(
+        text.strip(), subtext.strip(), font_path, frame.size, tuple(frame_size), tuple(accent_color),
+        tuple(panel_color), scale, place, alpha_q,
+    )
+    return composite_patch(frame, patch)
+
+
+def _support_note_card(text: str, subtext: str, font_path: str, frame_size: tuple[int, int], scale: float, place: str):
+    """(fonts, sizes, card box) for the note: the 1080p sizes scaled to the frame and Settings, then shrunk until
+    the card fits -- at the start between the count-in box and the chord bar, at the end above the chord bar."""
+    w, h = frame_size
+    chord_top = compute_chord_bar_layout(frame_size)["chord_box"][1]
+    k = h / 1080 * scale
+    margin = max(2, int(_SUPPORT_NOTE_MARGIN * h / 1080))
+    count_bottom = h // 2 + int(h * _COUNTDOWN_BOX_SIZE_FRAC) // 2
+    if place == "start":
+        max_h = chord_top - margin - (count_bottom + margin)
+    else:
+        max_h = 2 * (chord_top - margin - h // 2)
+    max_w = int(w * 0.9)
+    fit = 1.0
+    for _ in range(40):
+        font = load_font(font_path, max(1, int(_SUPPORT_NOTE_FONT * k * fit)))
+        sub_font = load_font(font_path, max(1, int(_SUPPORT_NOTE_SUB_FONT * k * fit)))
+        pad_x, pad_y = int(_SUPPORT_NOTE_PAD_X * k * fit), int(_SUPPORT_NOTE_PAD_Y * k * fit)
+        gap = int(_SUPPORT_NOTE_LINE_GAP * k * fit)
+        box1 = font.getbbox(text)
+        box2 = sub_font.getbbox(subtext) if subtext else (0, 0, 0, 0)
+        text_w = max(box1[2] - box1[0], box2[2] - box2[0])
+        card_w = text_w + 2 * pad_x
+        card_h = 2 * pad_y + (box1[3] - box1[1]) + ((gap + box2[3] - box2[1]) if subtext else 0)
+        if (card_w <= max_w and card_h <= max_h) or font.size <= 1:
+            break
+        fit *= min(0.97, max_w / card_w, max_h / card_h)
+    left = (w - card_w) // 2
+    top = count_bottom + margin if place == "start" else h // 2 - card_h // 2
+    return font, sub_font, pad_x, pad_y, gap, box1, box2, (left, top, left + card_w, top + card_h)
+
+
+@lru_cache(maxsize=_OVERLAY_CACHE_SIZE)
+def _support_note_patch(
+    text: str, subtext: str, font_path: str, canvas_size: tuple[int, int], frame_size: tuple[int, int],
+    accent_color: tuple[int, int, int], panel_color: tuple[int, int, int], scale: float, place: str, alpha_q: int,
+) -> tuple[Image.Image, tuple[int, int]] | None:
+    font, sub_font, pad_x, pad_y, gap, box1, box2, card = _support_note_card(
+        text, subtext, font_path, frame_size, scale, place,
+    )
+    a = alpha_q / 16
+    overlay = Image.new("RGBA", canvas_size, (0, 0, 0, 0))
+    draw = ImageDraw.Draw(overlay)
+    outline = max(2, int(4 * frame_size[1] / 1080))
+    draw.rounded_rectangle(card, radius=max(4, int(20 * frame_size[1] / 1080)),
+                           fill=(*panel_color, int(_SUPPORT_NOTE_ALPHA * a)),
+                           outline=(*accent_color, int(255 * a)), width=outline)
+    left, top, right, _ = card
+    y1 = top + pad_y
+    draw.text(((left + right - (box1[2] - box1[0])) / 2 - box1[0], y1 - box1[1]), text, font=font,
+              fill=(*accent_color, int(255 * a)))
+    if subtext:
+        y2 = y1 + (box1[3] - box1[1]) + gap
+        draw.text(((left + right - (box2[2] - box2[0])) / 2 - box2[0], y2 - box2[1]), subtext, font=sub_font,
+                  fill=(255, 255, 255, int(255 * a)))
     return overlay_patch(overlay)
 
 
@@ -745,18 +896,17 @@ def draw_like_subscribe(
     panel_color: tuple[int, int, int] = (11, 18, 32),
     scale: float = 1.0,
     support_text: str = "",
+    support_subtext: str = "",
 ) -> Image.Image:
     """The Like / Subscribe call to action `t` seconds into a `window`-second showing, upper-right, in the donate label's
-    column: at the label's own spot, or -- when `support_text` is not blank (the label is up) -- directly under it.
-    Returns `frame` untouched outside the window. Copy-on-write like every draw_* here."""
+    column: at the label's own spot, or -- when `support_text` is not blank (the label is up) -- directly under it
+    (and its `support_subtext` line). Returns `frame` untouched outside the window. Copy-on-write like every draw_*."""
     state = like_subscribe_state(t, window)
     if state.alpha <= 0.0:
         return frame
     top = _support_overlay_top(tuple(frame_size))
     if support_text.strip():
-        font = load_font(font_path, max(1, int(_SUPPORT_OVERLAY_BASE_FONT_SIZE * scale)))
-        ascent, descent = font.getmetrics()
-        top += ascent + descent + int(2 * _SUPPORT_OVERLAY_PAD_Y * scale) + int(10 * scale)
+        top += _support_overlay_height(support_subtext, font_path, scale) + int(10 * scale)
     patch = _like_subscribe_patch(
         round(state.alpha * 16), None if state.cursor is None else round(state.cursor * 24), state.pressed,
         state.subscribed, state.ring, benefit_text.strip(), font_path, frame.size, tuple(frame_size),

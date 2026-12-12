@@ -1,4 +1,5 @@
 import json
+from dataclasses import asdict
 
 import pytest
 
@@ -170,6 +171,7 @@ def test_render_kwargs_maps_resolution_and_colors():
         "image_transition_seconds": 0.25,
         "lyric_preview_lead_seconds": 3.0,
         "support_overlay_text": "",
+        "support_overlay_subtext": "",
         "support_overlay_scale": 1.0,
         "support_overlay_lead_seconds": 20.0,
         "countdown_seconds": 4.0,
@@ -367,3 +369,12 @@ def test_from_dict_keeps_every_value_the_settings_panel_hands_it():
 
     for name, value in values.items():
         assert getattr(loaded, name) == value
+
+
+def test_the_support_note_has_a_second_line_setting_handed_to_the_render():
+    """Owner, 2026-12-12: the big note's second line says the gear links pay a small commission (the FTC wants
+    affiliate links mentioned in the video itself, in plain words)."""
+    assert Settings().support_overlay_subtext == ""
+    settings = Settings(support_overlay_subtext="I earn a small commission on gear bought through them")
+    assert settings.render_kwargs()["support_overlay_subtext"] == "I earn a small commission on gear bought through them"
+    assert Settings.from_dict(asdict(settings)).support_overlay_subtext == settings.support_overlay_subtext

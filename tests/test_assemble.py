@@ -369,22 +369,23 @@ def test_assemble_video_draws_support_overlay_within_the_lead_window_before_the_
     real_draw_support_overlay = assemble_module.draw_support_overlay
 
     def spying_draw_support_overlay(frame, text, font_path, **kwargs):
-        draw_calls.append((text, kwargs.get("scale")))
+        draw_calls.append((text, kwargs.get("scale"), kwargs.get("subtext")))
         return real_draw_support_overlay(frame, text, font_path, **kwargs)
 
     monkeypatch.setattr(assemble_module, "draw_support_overlay", spying_draw_support_overlay)
 
-    lines = [LyricLine(words=[Word(word="hi", start_time=0.0, end_time=1.0)], start_time=0.0, end_time=1.0)]
+    # Sung right up to the end: no room for the big centered note, so the corner label carries both lines.
+    lines = [LyricLine(words=[Word(word="hi", start_time=98.0, end_time=99.0)], start_time=98.0, end_time=99.0)]
     out_path = tmp_path / "final.mp4"
 
     assemble_module.assemble_video(
         lines, ChordTrack(), tmp_path, tmp_path / "audio.wav", out_path, font_path=test_font_path,
         countdown_beats=0, support_overlay_text="Support: ko-fi.com/x", support_overlay_scale=1.5,
-        support_overlay_lead_seconds=20.0,
+        support_overlay_lead_seconds=20.0, support_overlay_subtext="I earn a small commission",
     )
     calls["make_frame"](90.0)  # 10s from the end -- inside the 20s window
 
-    assert draw_calls == [("Support: ko-fi.com/x", 1.5)]
+    assert draw_calls == [("Support: ko-fi.com/x", 1.5, "I earn a small commission")]
 
 
 def test_assemble_video_does_not_draw_support_overlay_before_the_lead_window(
@@ -407,7 +408,7 @@ def test_assemble_video_does_not_draw_support_overlay_before_the_lead_window(
 
     monkeypatch.setattr(assemble_module, "draw_support_overlay", spying_draw_support_overlay)
 
-    lines = [LyricLine(words=[Word(word="hi", start_time=0.0, end_time=1.0)], start_time=0.0, end_time=1.0)]
+    lines = [LyricLine(words=[Word(word="hi", start_time=98.0, end_time=99.0)], start_time=98.0, end_time=99.0)]
     out_path = tmp_path / "final.mp4"
 
     assemble_module.assemble_video(
@@ -419,33 +420,30 @@ def test_assemble_video_does_not_draw_support_overlay_before_the_lead_window(
     assert draw_calls == []
 
 
-def test_assemble_video_support_overlay_defaults_to_blank_text(tmp_path, monkeypatch, test_font_path):
+def test_assemble_video_support_note_is_off_by_default(tmp_path, monkeypatch, test_font_path):
     calls = {}
     FakeAudioClip, FakeVideoClip = _fake_clips(calls)
+    FakeAudioClip.duration = 100.0
     monkeypatch.setattr("lyricvideo.assemble.AudioFileClip", lambda path: FakeAudioClip())
     monkeypatch.setattr("lyricvideo.assemble.VideoClip", FakeVideoClip)
 
     from lyricvideo import assemble as assemble_module
 
     draw_calls = []
-    real_draw_support_overlay = assemble_module.draw_support_overlay
+    monkeypatch.setattr(assemble_module, "draw_support_overlay", lambda frame, *a, **k: draw_calls.append(a) or frame)
+    monkeypatch.setattr(assemble_module, "draw_support_note", lambda frame, *a, **k: draw_calls.append(a) or frame)
 
-    def spying_draw_support_overlay(frame, text, font_path, **kwargs):
-        draw_calls.append(text)
-        return real_draw_support_overlay(frame, text, font_path, **kwargs)
-
-    monkeypatch.setattr(assemble_module, "draw_support_overlay", spying_draw_support_overlay)
-
-    lines = [LyricLine(words=[Word(word="hi", start_time=0.0, end_time=1.0)], start_time=0.0, end_time=1.0)]
+    lines = [LyricLine(words=[Word(word="hi", start_time=30.0, end_time=31.0)], start_time=30.0, end_time=31.0)]
     out_path = tmp_path / "final.mp4"
 
     assemble_module.assemble_video(
         lines, ChordTrack(), tmp_path, tmp_path / "audio.wav", out_path, font_path=test_font_path,
         countdown_beats=0,
     )
-    calls["make_frame"](0.5)
+    for T in (0.5, 50.0, 99.0):
+        calls["make_frame"](T)
 
-    assert draw_calls == [""]
+    assert draw_calls == []
 
 
 def test_assemble_video_does_not_draw_support_overlay_during_the_countdown(tmp_path, monkeypatch, test_font_path):
@@ -1226,3 +1224,83 @@ def test_assemble_video_uses_the_computed_count_in_for_length_numbers_and_audio_
     for t in (0.2, 1.2, 3.2):
         calls["make_frame"](t)
     assert shown == [4, 3, 1]
+
+
+# --- The big support note (owner, 2026-12-12): under the count-in until the lyrics show, centered after the last one --
+
+def _spy_support_note(monkeypatch, tmp_path, test_font_path, lines, duration=100.0, **kwargs):
+    calls = {}
+    FakeAudioClip, FakeVideoClip = _fake_clips(calls)
+    FakeAudioClip.duration = duration
+    monkeypatch.setattr("lyricvideo.assemble.AudioFileClip", lambda path: FakeAudioClip())
+    monkeypatch.setattr("lyricvideo.assemble.VideoClip", FakeVideoClip)
+    monkeypatch.setattr("lyricvideo.assemble.CompositeAudioClip", lambda clips: clips[0])
+    from lyricvideo import assemble as assemble_module
+
+    seen = {"note": [], "corner": [], "like": []}
+    real_note, real_corner = assemble_module.draw_support_note, assemble_module.draw_support_overlay
+    real_like = assemble_module.draw_like_subscribe
+
+    def note(frame, text, subtext, font_path, **kw):
+        seen["note"].append((text, subtext, kw["place"]))
+        return real_note(frame, text, subtext, font_path, **kw)
+
+    def corner(frame, text, font_path, **kw):
+        seen["corner"].append(text)
+        return real_corner(frame, text, font_path, **kw)
+
+    def like(frame, t, window, font_path, **kw):
+        seen["like"].append(kw.get("support_text", ""))
+        return real_like(frame, t, window, font_path, **kw)
+
+    monkeypatch.setattr(assemble_module, "draw_support_note", note)
+    monkeypatch.setattr(assemble_module, "draw_support_overlay", corner)
+    monkeypatch.setattr(assemble_module, "draw_like_subscribe", like)
+    assemble_module.assemble_video(
+        lines, ChordTrack(), tmp_path, tmp_path / "audio.wav", tmp_path / "final.mp4", font_path=test_font_path,
+        support_overlay_text="Tips & gear links in the description", support_overlay_subtext="I earn a commission",
+        **kwargs,
+    )
+    return calls, seen
+
+
+def test_the_support_note_shows_under_the_count_in_and_through_the_intro(tmp_path, monkeypatch, test_font_path):
+    lines = [LyricLine(words=[Word(word="hi", start_time=30.0, end_time=31.0)], start_time=30.0, end_time=31.0)]
+    calls, seen = _spy_support_note(monkeypatch, tmp_path, test_font_path, lines, countdown_beats=4)
+    calls["make_frame"](0.5)       # the count-in (4 beats at 120 bpm = 2 s)
+    calls["make_frame"](10.0)      # the intro, words still 20 s away
+    calls["make_frame"](16.0)      # past the 15-second limit
+    assert seen["note"] == [("Tips & gear links in the description", "I earn a commission", "start")] * 2
+    assert seen["corner"] == []
+
+
+def test_the_support_note_never_covers_the_first_lyrics(tmp_path, monkeypatch, test_font_path):
+    lines = [LyricLine(words=[Word(word="hi", start_time=8.0, end_time=9.0)], start_time=8.0, end_time=9.0)]
+    calls, seen = _spy_support_note(monkeypatch, tmp_path, test_font_path, lines, countdown_beats=0)
+    calls["make_frame"](4.9)       # the first line appears 3 s ahead of its singing, at 5 s
+    calls["make_frame"](5.0)
+    assert [place for _, _, place in seen["note"]] == ["start"]
+
+
+def test_the_support_note_shows_centered_after_the_last_lyric(tmp_path, monkeypatch, test_font_path):
+    lines = [LyricLine(words=[Word(word="hi", start_time=0.0, end_time=1.0)], start_time=0.0, end_time=1.0)]
+    calls, seen = _spy_support_note(monkeypatch, tmp_path, test_font_path, lines, countdown_beats=0,
+                                    show_like_subscribe=True, like_subscribe_lead_seconds=10.0)
+    calls["make_frame"](50.0)
+    calls["make_frame"](95.0)
+    assert [place for _, _, place in seen["note"]] == ["end", "end"]
+    assert seen["corner"] == []
+    assert seen["like"] == [""]    # the corner label isn't up, so Like / Subscribe takes its spot
+
+
+def test_lyric_screen_window_follows_the_lyric_display_rules():
+    """When the first lyric comes on screen and the last leaves it -- the big note must never sit over either."""
+    from lyricvideo.assemble import lyric_screen_window
+    timed = [
+        LyricLine(words=[Word(word="a", start_time=10.0, end_time=11.0)], start_time=10.0, end_time=11.0),
+        LyricLine(words=[Word(word="b", start_time=50.0, end_time=60.0)], start_time=50.0, end_time=60.0),
+    ]
+    untimed = LyricLine(words=[Word(word="c", start_time=None, end_time=None)], start_time=None, end_time=None)
+    assert lyric_screen_window(timed, 100.0, 3.0) == (7.0, 53.0)      # a 10 s last word counts as 3 s, as on screen
+    assert lyric_screen_window(timed + [untimed], 100.0, 3.0)[1] == 100.0   # an untimed last line stays to the end
+    assert lyric_screen_window([untimed] + timed, 100.0, 3.0)[0] == 0.0     # an untimed first line shows at once
