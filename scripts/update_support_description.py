@@ -48,6 +48,16 @@ DEFAULT_OLD_TEXT = "Support: https://ko-fi.com/playalongvideos"
 READY_CHARS = 200   # a song-description body at least this long is left exactly as written, just reordered
 
 
+def make_anthropic_client():
+    """Claude with the repo's .env key, as the app has it (run from a plain shell the key isn't in the environment,
+    and every song's instrument question failed: live dry run, 12-12)."""
+    import anthropic
+    from dotenv import load_dotenv
+
+    load_dotenv(PROJECT_ROOT / ".env")
+    return anthropic.Anthropic()
+
+
 def find_uploaded_videos(work_dir: Path | None = None) -> dict[str, tuple[str, Path]]:
     """video_id -> (label, its work folder), e.g. "blackbird" -> (work/blackbird)."""
     return {state.video_id: (slug, path) for slug, path, state in uploaded_song_dirs(work_dir or WORK_DIR)}
@@ -155,11 +165,7 @@ def main(argv: list[str] | None = None) -> int:
 
     youtube = build("youtube", "v3", credentials=credentials, cache_discovery=False)
 
-    anthropic_client = None
-    if not args.no_regenerate:
-        import anthropic
-
-        anthropic_client = anthropic.Anthropic()
+    anthropic_client = None if args.no_regenerate else make_anthropic_client()
 
     videos = find_uploaded_videos()
     if args.only:

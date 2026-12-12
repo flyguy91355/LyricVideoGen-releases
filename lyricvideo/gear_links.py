@@ -42,6 +42,12 @@ class GearLink:
     group: str
     label: str
     url: str
+    kind: str = ""      # e.g. "tuner": one video gets one of each kind before any kind repeats
+
+    @property
+    def kind_key(self) -> str:
+        """The list's own kind, else the label's name before any '(' ("Picks (Dunlop Tortex)" -> "picks")."""
+        return (self.kind.strip() or self.label.split("(")[0].strip()).lower()
 
 
 def _warn(message: str) -> None:
@@ -78,7 +84,7 @@ def load_gear_links(path: Path | None = None) -> list[GearLink]:
             # YouTube refuses a description with '<' or '>' in it: one such label would fail every upload.
             _warn(f"skipped {entry!r} (needs a known group, a label without < or >, and an amazon.com link with tag=)")
             continue
-        links.append(GearLink(group, label, url))
+        links.append(GearLink(group, label, url, str(entry.get("kind") or "").strip()))
     return links
 
 
@@ -105,21 +111,27 @@ def pick_links(
 ) -> list[GearLink]:
     """Up to MAX_LINKS products for one video, `keep` (its earlier picks still on the list) first in each group.
     Quotas: the capo when `easy`, two for `instrument`, a harmonica when `harmonica`, everyday gear for the rest; a
-    group short of products leaves its slots to everyday gear. Within a group the least-shown product wins, ties to
-    the list's order. Never the music-trial line (gear_block adds that)."""
+    group short of products leaves its slots to everyday gear. Within a group a kind the video doesn't have yet wins
+    (a live dry run gave one video four tuners), then the least-shown product, ties to the list's order. Never the
+    music-trial line (gear_block adds that)."""
     usage = Counter(usage)
     chosen: dict[str, list[GearLink]] = {group: [] for group in _ORDER}
     for link in keep:
         if link.group in chosen:
             chosen[link.group].append(link)
     taken = {link.url for link in keep}
+    kinds = {link.kind_key for link in keep}
 
     def take(group: str, count: int) -> None:
-        candidates = [(usage[link.url], index, link) for index, link in enumerate(links)
-                      if link.group == group and link.url not in taken]
-        for _uses, _index, link in sorted(candidates, key=lambda c: (c[0], c[1]))[:max(count, 0)]:
+        for _ in range(max(count, 0)):      # one at a time: each pick changes which kinds the video already has
+            candidates = [(link.kind_key in kinds, usage[link.url], index, link) for index, link in enumerate(links)
+                          if link.group == group and link.url not in taken]
+            if not candidates:
+                return
+            link = min(candidates, key=lambda c: c[:3])[3]
             chosen[group].append(link)
             taken.add(link.url)
+            kinds.add(link.kind_key)
             usage[link.url] += 1
 
     if easy:

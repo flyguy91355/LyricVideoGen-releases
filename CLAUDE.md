@@ -340,7 +340,7 @@ at `Settings.youtube_upload_times` (AI songs: `youtube_ai_upload_times`, own cla
 `publish_lane`; blank = shared), capped by `youtube_max_uploads_per_day`; quota/
 `uploadLimitExceeded` cools down `youtube_quota_retry_hours`. Unlisted/Private: at once.
 Gear links (`gear_links.py`): Amazon list `~/.playalongvideoproduction/gear_links.json` (none = off);
-<=5 per video, least-shown first, kept (`gear_links_picked.json`); song_info `gear_group`; after the key note.
+<=5 per video, new `kind` first, least-shown, kept (`gear_links_picked.json`); song_info `gear_group`; after the key note.
 Thumbnails (`thumbnail*.py`): `Settings.generate_thumbnails` -> `thumbnail.jpg` after render: one of the SONG'S OWN pictures (`images/`,
 Sonnet picks the best clean one, else a new one), kept as `thumbnail_bg.png`; full title left of every
 chord diagram; a long artist: 2 full-size lines; EASY reuses it + green "EASY CHORDS · CAPO n" badge. Set after upload (`set_thumbnail`, 50 units,

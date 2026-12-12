@@ -276,3 +276,38 @@ def test_a_label_youtube_would_refuse_is_skipped(tmp_path):
                                                        _link("everyone", "T1", "Clip-on tuner")])
 
     assert [link.label for link in load_gear_links(path)] == ["Clip-on tuner"]
+
+
+def test_one_video_gets_a_mix_of_kinds_before_any_kind_repeats():
+    # Live dry run 12-12: four clip-on tuners on one video. Each video should get a tuner, picks, a strap...
+    everyday = [GearLink("everyone", f"Tuner {n}", _url(f"T{n}"), kind="tuner") for n in (1, 2, 3)] + [
+        GearLink("everyone", "Picks", _url("P1"), kind="picks"),
+        GearLink("everyone", "Strap", _url("S1"), kind="strap"),
+        GearLink("everyone", "Stand", _url("ST1"), kind="stand"),
+    ]
+
+    picks = pick_links(everyday, instrument=None, harmonica=False, easy=False, usage=Counter())
+
+    assert [p.label for p in picks] == ["Tuner 1", "Picks", "Strap", "Stand", "Tuner 2"]
+
+
+def test_an_instruments_two_products_are_of_different_kinds():
+    acoustic = [GearLink("acoustic", "Guitar 1", _url("G1"), kind="guitar"),
+                GearLink("acoustic", "Guitar 2", _url("G2"), kind="guitar"),
+                GearLink("acoustic", "Strings", _url("S1"), kind="strings")]
+
+    picks = pick_links(acoustic, instrument="acoustic", harmonica=False, easy=False, usage=Counter())
+
+    assert [p.label for p in picks] == ["Guitar 1", "Strings"]
+
+
+def test_a_products_kind_comes_from_the_list_else_from_its_label(tmp_path):
+    path = tmp_path / "gear_links.json"
+    path.write_text(json.dumps({"links": [
+        {"group": "everyone", "label": "Clip-on tuner (Snark)", "url": _url("T1"), "kind": " Tuner "},
+        {"group": "everyone", "label": "Picks (Dunlop Tortex)", "url": _url("P1")},
+    ]}), encoding="utf-8")
+
+    first, second = load_gear_links(path)
+
+    assert (first.kind_key, second.kind_key) == ("tuner", "picks")

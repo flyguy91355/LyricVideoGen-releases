@@ -227,3 +227,15 @@ def test_the_updater_swaps_the_gear_block_and_a_second_run_changes_nothing(tmp_p
     assert once == f"☕ Tips: https://ko-fi.com/x\n\n{_LONG_BODY}\n\n{new}\n\nThanks for playing along!"
     assert new_description(once, _TEMPLATE, [], gear=new)[0] == once
     assert looks_clean(once) and not looks_clean(f"{once}\n\n{old}")
+
+
+def test_the_script_reads_the_api_key_from_the_repos_env_file(tmp_path, monkeypatch):
+    # Live dry run 12-12: run from a plain shell, the script had no key, so no song's instrument could be asked.
+    import scripts.update_support_description as script
+
+    (tmp_path / ".env").write_text("ANTHROPIC_API_KEY=key-from-env-file\n", encoding="utf-8")
+    monkeypatch.setattr(script, "PROJECT_ROOT", tmp_path)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "x")     # so the undo puts the real environment back
+    monkeypatch.delenv("ANTHROPIC_API_KEY")
+
+    assert script.make_anthropic_client().api_key == "key-from-env-file"
