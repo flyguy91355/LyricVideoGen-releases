@@ -16,6 +16,7 @@ docs/superpowers/plans/2026-09-10-youtube-upload-channel-management.md
 docs/superpowers/plans/2026-09-17-youtube-channel-organization.md
 docs/superpowers/plans/2026-09-25-shared-image-library.md
 docs/superpowers/plans/2026-09-27-whisper-hotwords-anchoring.md
+docs/superpowers/plans/2026-12-12-gear-links.md
 docs/superpowers/specs/2026-09-06-tab-pdf-video-generator-design.md
 docs/superpowers/specs/2026-09-08-update-available-design.md
 docs/superpowers/specs/2026-09-09-chord-detection-merge-design.md
@@ -29,6 +30,7 @@ docs/superpowers/specs/2026-09-19-verify-lyrics-against-audio-design.md
 docs/superpowers/specs/2026-09-23-capo-easy-chord-videos-design.md
 docs/superpowers/specs/2026-09-25-shared-image-library-design.md
 docs/superpowers/specs/2026-09-27-whisper-hotwords-anchoring-design.md
+docs/superpowers/specs/2026-12-12-gear-links-design.md
 lyricvideo/__init__.py
 lyricvideo/ai_generated.py
 lyricvideo/align.py
@@ -47,6 +49,7 @@ lyricvideo/combine.py
 lyricvideo/detect_chords.py
 lyricvideo/dismissed_songs.py
 lyricvideo/fetch_lyrics.py
+lyricvideo/gear_links.py
 lyricvideo/gui.py
 lyricvideo/identify.py
 lyricvideo/image_library.py
@@ -153,6 +156,7 @@ tests/test_dismissed_songs.py
 tests/test_easy_pipeline_build.py
 tests/test_easy_pipeline_images.py
 tests/test_fetch_lyrics.py
+tests/test_gear_links.py
 tests/test_gui.py
 tests/test_gui_behavior_comments.py
 tests/test_gui_behavior_form.py

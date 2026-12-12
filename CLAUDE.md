@@ -296,20 +296,19 @@ its Tk lacks Xft and breaks the GUI font.
 
 ## Update Available Feature
 
-Spec `2026-09-08-update-available-design.md`. `VERSION` = last release applied to this
-checkout (never hand-edited). `lyricvideo/update/`: `version.py`, `release_client.py` (httpx)
-against the public, unlisted `flyguy91355/LyricVideoGen-releases`, and `apply.py`
+Spec `2026-09-08-update-available-design.md`. `VERSION` = last release applied (never hand-edited). `lyricvideo/update/`: `version.py`, `release_client.py` (httpx)
+against the unlisted `flyguy91355/LyricVideoGen-releases`, and `apply.py`
 -- allows `lyricvideo/`, `deep_review/`, `scripts/`, `tests/`, `docs/`, `requirements.txt`, `CLAUDE.md`, a bare
 top-level `*.py`/`*.sh`/`*.bat`; denies (always wins) `.env`, `songs/`, `work/`, `.venv/`. `cut_release.sh` ships that
 same set (`test_update_manifest.py` keeps them in step) plus `RELEASE_MANIFEST`; `copy_updatable_files` then
 removes allow-listed files the previous release shipped and this one does not (install-root
-`.release_manifest`, gitignored). `gui.py` checks once on launch, off Tk; a banner opens a centered
-modal: notes, Apply Update (confirm parented to `self._update_dialog_window`), Relaunch Now. Apply Update is refused during a render or
+`.release_manifest`, gitignored). `gui.py` checks once on launch, off Tk; a banner opens a
+modal: notes, Apply Update (confirm parented to `self._update_dialog_window`), Relaunch Now. Apply Update: refused during a render or
 upload, one at a time (`_update_apply_in_progress`); Close/X only HIDE it during an apply; `_poll_update_queue` handles each message alone, always reschedules.
-`self.top_frame` (the banner's `before=` anchor) must be `.pack()`-managed. Cut a release with
+`self.top_frame` (banner `before=` anchor) must be `.pack()`ed. Cut a release with
 `scripts/cut_release.sh <version-tag> <notes-file>`: it exports committed `HEAD` (`git show`, not the working tree),
-re-applies `chmod +x` to `100755` paths; with `apply.py` it stops a stale release reverting newer commits.
-Owner runs this checkout; releases keep it current.
+re-applies `chmod +x` to `100755` paths; with `apply.py` stops a stale release reverting newer commits.
+Owner runs this checkout.
 
 ## YouTube upload + channel management
 
@@ -340,21 +339,22 @@ per video), each slot localized on its date (DST),
 at `Settings.youtube_upload_times` (AI songs: `youtube_ai_upload_times`, own claims by time of day,
 `publish_lane`; blank = shared), capped by `youtube_max_uploads_per_day`; quota/
 `uploadLimitExceeded` cools down `youtube_quota_retry_hours`. Unlisted/Private: at once.
+Gear links (`gear_links.py`): Amazon list `~/.playalongvideoproduction/gear_links.json` (none = off);
+<=5 per video, least-shown first, kept (`gear_links_picked.json`); song_info `gear_group`; after the key note.
 Thumbnails (`thumbnail*.py`): `Settings.generate_thumbnails` -> `thumbnail.jpg` after render: one of the SONG'S OWN pictures (`images/`,
 Sonnet picks the best clean one, else a new one), kept as `thumbnail_bg.png`; full title left of every
 chord diagram; a long artist: 2 full-size lines; EASY reuses it + green "EASY CHORDS · CAPO n" badge. Set after upload (`set_thumbnail`, 50 units,
-soft-fail; channel must be phone-verified); `scripts/backfill_thumbnails.py` (`--redraw-long-artists`).
-A folder with `BANNED_ON_YOUTUBE.txt` (`banned.py`) is skipped everywhere (delete to undo). `AI_GENERATED.txt`
-(`ai_generated.py`, our own AI songs): description invents no band facts; N.C. over music filled (`chord_gaps`).
-`AI_MADE_BY_OTHERS.txt`: someone else's AI song (Storm in My Heart), none of that. Both (`ai_song_kind`) upload with
+soft-fail; channel must be phone-verified); `scripts/backfill_thumbnails.py`.
+`BANNED_ON_YOUTUBE.txt` (`banned.py`): folder skipped everywhere. `AI_GENERATED.txt`
+(`ai_generated.py`, our AI songs): description invents no band facts; N.C. over music filled (`chord_gaps`).
+`AI_MADE_BY_OTHERS.txt`: someone else's AI song (Storm in My Heart). Both (`ai_song_kind`) upload with
 `containsSyntheticMedia`; reply/engagement (+ other's description) get `_ai_song_facts` (IS AI, never
 deny it); reply/engagement: `VIDEO_CANT_BE_CHANGED` (no fix/edit/take-down/re-upload vow; 'look into it', a
 description note, 'maybe try X' are fine); replies quote the live description's notes (`_description_notes`).
-`scripts/find_truncated_videos.py` (dry run): cut-short mp4s; `--set-aside` -> `*.truncated.mp4` (skipped by name).
+`scripts/find_truncated_videos.py`: cut-short mp4s (`--set-aside`).
 `youtube_auth.py`: `connect()` (browser consent, `client_secret_*.json`) saves `youtube_token.json` (0600,
-0700 folder, refresh serialized); `load_credentials()` is `None` for not connected/expired-without-refresh (never
-raises). Status label + Connect refresh off Tk. Worker threads format an error's
-text BEFORE a deferred `root.after` (`except ... as e` unbinds `e`).
+0700 folder, refresh serialized); `load_credentials()` is `None` when not connected (never raises). Status/Connect refresh off Tk. Worker threads format an error's text BEFORE a deferred
+`root.after` (`except ... as e` unbinds `e`).
 **GUI uploads**: "Upload to YouTube" = a `list_rendered_songs()` list + Upload (the only path that re-sends a song,
 after "create a duplicate?"), and the "Pending YouTube Uploads" checklist (`list_pending_uploads()`: never-uploaded,
 cleared) + Upload Selected; both ignore `youtube_auto_upload`. One upload run at a time (`_UPLOAD_RUN_LOCK`): Upload /
@@ -399,8 +399,7 @@ paragraphs starting '📌 Song key:'/'📌 Correction' count; `apply_key_note` k
 ## deep_review
 
 `python -m deep_review` retries top-level songs flagged for lyrics or timing (`runner.list_songs_to_review`), cost-
-tracked (3 searches/attempt, 5-cent/song cap, skips 85%+ untouched). It never
-redoes an EASY variant (a fixed original re-renders its existing one), skips key-only songs (`waiting_for_key`) and songs on verify_lyrics' unchecked hold (UNKNOWN). A lyric-text concern is never cleared by a timing pass
+tracked (3 searches/attempt, 5-cent/song cap, skips 85%+). It never redoes an EASY variant (a fixed original re-renders its existing one), skips key-only songs (`waiting_for_key`) and songs on verify_lyrics' unchecked hold (UNKNOWN). A lyric-text concern is never cleared by a timing pass
 (`diagnosis.is_lyric_text_concern`); checks use `Settings.timing_pass_percent`. `--dry-run` writes nothing. A
 failed review restores `lyrics_owner.txt` exactly (copy in the first `redo_backup_*`). Needs-human
 markers are flat files (`<song>__easychords.txt`).

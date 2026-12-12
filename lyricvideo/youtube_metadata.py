@@ -306,6 +306,37 @@ def classify_genres(
     return picks
 
 
+_INSTRUMENT_ANSWERS = {"acoustic guitar": "acoustic", "electric guitar": "electric", "piano": "keys"}
+
+
+def classify_instrument(
+    anthropic_client, song_title: str, artist: str, style_hint: str = "", model: str = "claude-sonnet-5",
+) -> tuple[str | None, bool]:
+    """(the gear group of the instrument that carries the song -- "acoustic", "electric" or "keys" -- and whether it has a
+    harmonica), for the song-matched gear links (gear_links.py). (None, False) when no clear answer came back; API
+    errors still propagate. Sonnet, not Haiku: measured 2026-12-12 on 17 songs, Haiku heard a harmonica on Goodbye
+    Yellow Brick Road, Against the Wind and Behind Blue Eyes; Sonnet with this strict question got all 17 right."""
+    artist_line = f' by "{artist.strip()}"' if artist.strip() else ""
+    style_line = f"It was made as: {style_hint.strip()}\n" if style_hint.strip() else ""
+    prompt = (
+        f'The song "{song_title}"{artist_line}.\n{style_line}'
+        "1. Which instrument carries this song for someone playing along: acoustic guitar, electric guitar, or piano?\n"
+        "2. Is a harmonica actually played on the original studio recording (an intro, solo or fills you are certain "
+        "of)? Most songs have none: answer yes only when you are sure, otherwise no.\n"
+        "Reply with EXACTLY two lines:\n"
+        "INSTRUMENT: acoustic guitar | electric guitar | piano\n"
+        "HARMONICA: yes | no"
+    )
+    try:
+        fields = _ask_for_fields(anthropic_client, model, 60, prompt, ["INSTRUMENT", "HARMONICA"], ["INSTRUMENT"])
+    except MetadataGenError:
+        return None, False
+    group = _INSTRUMENT_ANSWERS.get(fields["INSTRUMENT"].strip().strip(".").lower())
+    if group is None:
+        return None, False
+    return group, fields["HARMONICA"].strip().lower().startswith("yes")
+
+
 def draft_engagement_comment(
     anthropic_client, song_title: str, model: str = "claude-sonnet-5", ai_song: str = "",
 ) -> str:

@@ -5427,3 +5427,29 @@ DLLs on PATH (torchcodec) -- an environment requirement, not a code one.
   Jukebox comment, an ownership claim, a wrong-artist comment and a copyright-strike warning all held; praise, chord,
   capo and request comments not held. "Not Elvis!! Probably just AI." first drew NO (the commenter is right), so the
   question says "YES even when the commenter is right"; "This is Elvis right?" is now held too.
+
+## 2026-12-12 -- Amazon gear links matched to each song (v2.0.130)
+
+- Why: YouTube rejected the channel for the Partner Program (Reused content) and the appeal was denied. Ads on the
+  real-song videos would mostly go to the labels through Content ID anyway, so the owner chose Amazon Associates links
+  in descriptions. He asked for ~100 products, 5 per video, matched to the song ("Match each song"), varied rather than
+  the same 20 repeating. Spec `docs/superpowers/specs/2026-12-12-gear-links-design.md`.
+- How: `gear_links.py`. The owner's list `~/.playalongvideoproduction/gear_links.json` (groups capo / acoustic /
+  electric / keys / harmonica / everyone / music_trial; only https amazon.com links carrying tag= are used; no file =
+  the feature is off). Sonnet is asked once per song which instrument carries it and whether there's a harmonica
+  (`classify_instrument`; Haiku said yes to a harmonica on 3 songs with none, Sonnet got 17 of 17), cached in
+  song_info.json (`gear_group`, `harmonica`). An EASY video gets the capo first,
+  with its fret; then 2 for the instrument, 1 harmonica, everyday gear to 5, each the least-shown product so far.
+  Picks saved per video in `gear_links_picked.json` and kept for good; a product taken off the list is replaced on
+  the next update (only that one). No Claude client and instrument unknown (updater `--no-regenerate`): everyday gear
+  shown but not saved, so a later run can match it.
+- Where: one paragraph after the 📌 key note, before the template's bottom (tips/thank-you). It starts with
+  "🎸 Gear for playing along, picked for this song" (`GEAR_HEADER`; `split_gear_block` finds the paragraph by it, so
+  rerender_description keeps it and the updater swaps it), then the owner's why-line (`GEAR_INTRO`, his idea: no YouTube
+  ad money, costs you nothing extra, small commission keeps it going) ending with Amazon's required sentence word for
+  word. Checked against the Associates Program Policies (2026-04-14) and Operating Agreement: asking viewers for support
+  is allowed; incentives, misleading price claims and implying Amazon endorses the channel are not ("approved items"
+  was dropped from his draft for that reason). A block that would pass
+  YouTube's 5,000-byte limit is dropped with a warning. A gear problem never fails an upload.
+- Not yet live: waits on the owner's Associates sign-up and tag, then the product list, the end-overlay wording
+  ("Tips & gear links (paid) in description.") and `scripts/update_support_description.py` for the live videos.

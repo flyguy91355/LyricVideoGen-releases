@@ -212,3 +212,18 @@ def test_strip_boilerplate_paragraphs_keeps_hand_added_unique_content():
     result = strip_boilerplate_paragraphs(text)
 
     assert result == "Body.\n\n🎸 Key: G major · Tempo: about 92 BPM\n\nHow to play along: the lyrics scroll in time with the song."
+
+
+def test_the_updater_swaps_the_gear_block_and_a_second_run_changes_nothing(tmp_path):
+    from scripts.update_support_description import looks_clean, new_description
+
+    header = "🎸 Gear for playing along, picked for this song\nThis channel doesn't earn anything from YouTube ads. As an Amazon Associate I earn from qualifying purchases."
+    old = f"{header}\nOld picks: https://www.amazon.com/dp/O1?tag=t-20"
+    new = f"{header}\nPicks: https://www.amazon.com/dp/P1?tag=t-20"
+    current = f"☕ Tips: https://ko-fi.com/x\n\n{_LONG_BODY}\n\n{old}\n\nThanks for playing along!"
+
+    once, _ = new_description(current, _TEMPLATE, [], gear=new)
+
+    assert once == f"☕ Tips: https://ko-fi.com/x\n\n{_LONG_BODY}\n\n{new}\n\nThanks for playing along!"
+    assert new_description(once, _TEMPLATE, [], gear=new)[0] == once
+    assert looks_clean(once) and not looks_clean(f"{once}\n\n{old}")

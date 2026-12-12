@@ -551,3 +551,23 @@ def test_only_a_plain_no_makes_a_draft_one_that_may_post_itself():
                                 ("NEEDS_OWNER: maybe\n", True)):
         client = _FakeAnthropicClient(f"IS_ERROR_REPORT: NO\n{answer}REPLY: Thanks!")
         assert draft_comment_reply(client, "nice video", "My Song")[2] is needs_owner, answer
+
+
+def test_classify_instrument_asks_sonnet_strictly_about_a_harmonica():
+    """Measured 2026-12-12 on 17 songs: Haiku said a harmonica plays on Goodbye Yellow Brick Road, Against the Wind and
+    Behind Blue Eyes; Sonnet with the strict question got all 17 right."""
+    from types import SimpleNamespace
+
+    from lyricvideo.youtube_metadata import classify_instrument
+
+    sent = {}
+
+    class _Messages:
+        def create(self, **kwargs):
+            sent.update(kwargs)
+            return SimpleNamespace(content=[SimpleNamespace(type="text", text="INSTRUMENT: piano\nHARMONICA: no")],
+                                   stop_reason="end_turn")
+
+    assert classify_instrument(SimpleNamespace(messages=_Messages()), "Let It Be", "The Beatles") == ("keys", False)
+    assert sent["model"] == "claude-sonnet-5"
+    assert "answer yes only when you are sure" in sent["messages"][0]["content"]

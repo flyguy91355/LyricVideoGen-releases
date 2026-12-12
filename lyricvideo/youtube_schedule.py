@@ -32,6 +32,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import sys
 import threading
 from collections.abc import Iterable, Sequence
 from datetime import date, datetime, time, timedelta
@@ -39,6 +40,7 @@ from pathlib import Path
 
 from .assemble import rendered_stream_seconds
 from .chord_theory import load_easy_chord_capo_marker
+from .gear_links import gear_block_for_video, split_gear_block
 from .key_decision import KeyNotConfirmed, confirmed_key_for_upload
 from .key_note import split_key_note, strip_song_key_line
 from .models import load_song
@@ -240,16 +242,30 @@ def _template_parts(template: str) -> tuple[str, str]:
     return "", template
 
 
-def render_description(template: str, description: str) -> str:
+YOUTUBE_DESCRIPTION_MAX_BYTES = 5000
+
+
+def _join_fitting(parts: tuple[str, ...], gear: str) -> str:
+    """The parts joined by blank lines, with `gear` placed just before the last one (the template's bottom block). A gear
+    block that would take the description past YouTube's 5,000-byte limit is left out, with a warning."""
+    *front, last = parts
+    with_gear = "\n\n".join(part for part in (*front, gear, last) if part)
+    if not gear or len(with_gear.encode("utf-8")) <= YOUTUBE_DESCRIPTION_MAX_BYTES:
+        return with_gear
+    print("Gear links left out: the description would pass YouTube's 5,000-byte limit.", file=sys.stderr)
+    return "\n\n".join(part for part in parts if part)
+
+
+def render_description(template: str, description: str, gear: str = "") -> str:
     """Builds the final YouTube description from Settings.support_description_text -- a small template: what goes
     ABOVE the song description, the marker {description}, and what goes BELOW, e.g. a tip link and a thank-you.
     Blank template: the description unchanged. Owner, 2026-09-29 (reversing a 2026-09-26 decision that put the ask
     on top): the song's own description reads FIRST -- long enough on its own to clear YouTube's "...more" cutoff
     -- with the tip/thank-you block below it; see CLAUDE_HISTORY for both dates' reasoning."""
     if not template.strip():
-        return description
+        return _join_fitting((description, ""), gear) if gear else description
     top, bottom = _template_parts(template)
-    return "\n\n".join(part for part in (top, description.strip(), bottom) if part)
+    return _join_fitting((top, description.strip(), bottom), gear)
 
 
 def description_body(description: str, old_support_text: str | Sequence[str], template: str) -> str:
@@ -265,13 +281,13 @@ def description_body(description: str, old_support_text: str | Sequence[str], te
     return re.sub(r"\n{3,}", "\n\n", text).strip()
 
 
-def assemble_description(template: str, body: str, note: str = "") -> str:
+def assemble_description(template: str, body: str, note: str = "", gear: str = "") -> str:
     """The final text: the template's top block, the song description, a key-correction note (if any, right after
     the description -- owner, 2026-09-29), then the template's bottom block. Shared by rerender_description and
     scripts/update_support_description.py, which may substitute a freshly regenerated `body` for a too-short one
     before calling this."""
     top, bottom = _template_parts(template)
-    return "\n\n".join(part for part in (top, body.strip(), note, bottom) if part)
+    return _join_fitting((top, body.strip(), note, bottom), gear)
 
 
 def rerender_description(description: str, template: str, old_support_text: str | Sequence[str]) -> str:
@@ -284,10 +300,11 @@ def rerender_description(description: str, template: str, old_support_text: str 
     already in this layout comes back unchanged; a note found anywhere else (e.g. pushed below the tip line by an
     older re-render) is moved back to this one spot, never duplicated (issue #7 review, F054's guarantee still
     holds, just at the new position)."""
+    gear, description = split_gear_block(description)        # the song's gear links stay, between note and tips
     note, rest = split_key_note(description)
     rest = strip_song_key_line(rest)
     body = description_body(rest, old_support_text, template)
-    return assemble_description(template, body, note)
+    return assemble_description(template, body, note, gear)
 
 
 class EasyChordVersionStale(KeyNotConfirmed):
@@ -566,9 +583,11 @@ def _schedule_upload_locked(youtube_client, anthropic_client, work_dir: Path, se
     # render used) -- restating it in text would be redundant on every single video. Owner, 2026-09-29: "the key
     # if you need one, not all do if there correct." No song_key_line() here; a real correction (the badge was
     # wrong on an OLDER upload) is a separate, later fix via key_note.apply_key_note/rerender_description.
+    # Owner, 2026-12-12: up to 5 Amazon gear links matched to the song, between the description and the tip line
+    # (gear_links.py; no list = none). Never stops an upload.
+    gear = gear_block_for_video(work_dir, anthropic_client)
     support_text = getattr(settings, "support_description_text", "").strip()
-    if support_text:
-        description = render_description(support_text, description)
+    description = render_description(support_text, description, gear)
 
     if settings.youtube_privacy == "public":
         work_root = work_dir.parent.parent if work_dir.name == EASY_CHORD_SUBDIR else work_dir.parent

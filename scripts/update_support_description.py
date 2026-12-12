@@ -38,6 +38,7 @@ from lyricvideo.settings import Settings
 from lyricvideo.youtube import is_quota_exceeded_error
 from lyricvideo.youtube_auth import load_credentials
 from lyricvideo.youtube_metadata import generate_video_metadata
+from lyricvideo.gear_links import GEAR_HEADER, gear_block_for_video, split_gear_block
 from lyricvideo.youtube_schedule import _load_artist, assemble_description, description_body
 from lyricvideo.youtube_state import uploaded_song_dirs
 
@@ -89,14 +90,15 @@ def strip_boilerplate_paragraphs(text: str) -> str:
 
 def new_description(
     current: str, template: str, old_texts: list[str], *,
-    anthropic_client=None, work_dir: Path | None = None, ready_chars: int = READY_CHARS,
+    anthropic_client=None, work_dir: Path | None = None, ready_chars: int = READY_CHARS, gear: str = "",
 ) -> tuple[str, bool]:
     """(the description this script would write, whether it regenerated the body). The body is regenerated only
     when `anthropic_client` is given, it is shorter than `ready_chars`, and the song's own local files are still
     readable; otherwise the existing body is kept exactly as written, just reordered. Any OLD unconditional
     "🎸 Song key: X" line (every upload used to open with one, before 2026-09-29) is stripped outright, never
     repositioned -- unlike a 📌 correction note, it carries no information the video's own badge doesn't already
-    show."""
+    show. Any old gear-links block is dropped and `gear` (the song's current one) put between note and tips."""
+    _old_gear, current = split_gear_block(current)
     note, rest = split_key_note(current)
     rest = strip_song_key_line(rest)
     rest = strip_boilerplate_paragraphs(rest)
@@ -108,7 +110,7 @@ def new_description(
             title, artist, full_lyrics = facts
             _title, body, _tags = generate_video_metadata(anthropic_client, title, artist, full_lyrics)
             regenerated = True
-    return assemble_description(template, body, note), regenerated
+    return assemble_description(template, body, note, gear), regenerated
 
 
 def looks_clean(description: str) -> bool:
@@ -116,7 +118,8 @@ def looks_clean(description: str) -> bool:
     description format wasn't fully stripped (its own tip/key text left behind alongside the newly added block).
     The ko-fi link and the words "Song key" are present in every format this project has ever written, old or
     new, so more than one copy of either is never legitimate."""
-    return description.count("ko-fi.com/playalongvideos") <= 1 and description.count("Song key") <= 1
+    return (description.count("ko-fi.com/playalongvideos") <= 1 and description.count("Song key") <= 1
+            and description.count(GEAR_HEADER) <= 1)
 
 
 def video_kind(status: dict) -> str:
@@ -186,7 +189,9 @@ def main(argv: list[str] | None = None) -> int:
         label, work_dir = videos[video_id]
         snippet = item["snippet"]
         current = snippet.get("description", "")
-        updated, regenerated = new_description(current, template, old_texts, anthropic_client=anthropic_client, work_dir=work_dir)
+        gear = gear_block_for_video(work_dir, anthropic_client, save=not args.dry_run)     # matched to the song
+        updated, regenerated = new_description(current, template, old_texts, anthropic_client=anthropic_client,
+                                               work_dir=work_dir, gear=gear)
         if updated == current.strip():
             up_to_date += 1
         elif not looks_clean(updated):

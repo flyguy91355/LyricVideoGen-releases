@@ -1228,3 +1228,83 @@ def test_an_ai_song_made_elsewhere_is_uploaded_with_the_ai_label_on_the_ordinary
     prompt = claude.messages.prompt_text()
     assert "This song is AI-generated" in prompt and "performed by" not in prompt.lower()
     assert "made for this channel" not in prompt
+
+
+# --- song-matched gear links (owner, 2026-12-12) -----------------------------------------------------------------------
+
+_GEAR = "🎸 Gear for playing along, picked for this song\nThis channel doesn't earn anything from YouTube ads. As an Amazon Associate I earn from qualifying purchases.\nPicks: https://www.amazon.com/dp/P1?tag=t-20"
+
+
+def test_render_description_puts_the_gear_block_just_above_the_tip_line():
+    assert render_description("{description}\n☕ Tips", "Desc.", _GEAR) == f"Desc.\n\n{_GEAR}\n\n☕ Tips"
+    assert render_description("", "Desc.", _GEAR) == f"Desc.\n\n{_GEAR}"
+
+
+def test_assemble_description_order_is_description_note_gear_then_tips():
+    from lyricvideo.youtube_schedule import assemble_description
+
+    note = "📌 Song key: C minor (not D minor as shown in the video)"
+
+    assert assemble_description(_TEMPLATE, "Body.", note, _GEAR) == f"{_TOP}\n\nBody.\n\n{note}\n\n{_GEAR}\n\n{_BOTTOM}"
+
+
+def test_a_gear_block_that_would_pass_5000_bytes_is_left_out():
+    from lyricvideo.youtube_schedule import assemble_description
+
+    body = "x" * 4950
+
+    assert assemble_description("{description}\nThanks", body, "", _GEAR) == f"{body}\n\nThanks"
+    assert render_description("{description}\nThanks", body, _GEAR) == f"{body}\n\nThanks"
+
+
+def test_rerendering_keeps_the_gear_block_after_the_note():
+    from lyricvideo.key_note import apply_key_note
+    from lyricvideo.youtube_schedule import rerender_description
+
+    note = "📌 Song key: C minor (not D minor as shown in the video)"
+    front = apply_key_note(render_description(_TEMPLATE, "Body.", _GEAR), "C minor", "D minor")
+
+    once = rerender_description(front, _TEMPLATE, [_OLD])
+
+    assert once == f"{_TOP}\n\nBody.\n\n{note}\n\n{_GEAR}\n\n{_BOTTOM}"
+    assert rerender_description(once, _TEMPLATE, [_OLD]) == once and once.count("🎸 Gear") == 1
+
+
+def _gear_list(tmp_path, monkeypatch, text: str) -> None:
+    from lyricvideo import gear_links
+
+    path = tmp_path / "gear_links.json"
+    path.write_text(text, encoding="utf-8")
+    monkeypatch.setattr(gear_links, "GEAR_LINKS_FILE", path)
+
+
+def test_schedule_upload_adds_the_songs_gear_block(tmp_path, monkeypatch):
+    import json
+
+    work_dir = _make_song_work_dir(tmp_path, artist="An Artist")
+    info = json.loads((work_dir / "song_info.json").read_text(encoding="utf-8"))
+    (work_dir / "song_info.json").write_text(json.dumps({**info, "gear_group": "keys"}), encoding="utf-8")
+    _gear_list(tmp_path, monkeypatch, json.dumps({"links": [
+        {"group": "keys", "label": "Beginner keyboard", "url": "https://www.amazon.com/dp/K1?tag=t-20"},
+        {"group": "everyone", "label": "Picks", "url": "https://www.amazon.com/dp/P1?tag=t-20"},
+    ]}))
+    settings = SimpleNamespace(youtube_privacy="unlisted", youtube_category_id="26", youtube_made_for_kids=False,
+                               youtube_upload_times="15:00", support_description_text="{description}\n☕ Tips")
+    client = _FakeYoutubeClient(video_id="vid999")
+
+    schedule_upload(client, _FakeAnthropicClient(), work_dir, settings)
+
+    description = client._videos.insert_kwargs["body"]["snippet"]["description"]
+    assert description.index("A great song.") < description.index("🎸 Gear for playing along") < description.index("☕ Tips")
+    assert "Beginner keyboard: https://www.amazon.com/dp/K1?tag=t-20" in description
+
+
+def test_schedule_upload_still_uploads_when_the_gear_list_is_broken(tmp_path, monkeypatch):
+    work_dir = _make_song_work_dir(tmp_path)
+    _gear_list(tmp_path, monkeypatch, "not json")
+    settings = SimpleNamespace(youtube_privacy="unlisted", youtube_category_id="26", youtube_made_for_kids=False,
+                               youtube_upload_times="15:00", support_description_text="")
+    client = _FakeYoutubeClient(video_id="vid999")
+
+    assert schedule_upload(client, _FakeAnthropicClient(), work_dir, settings) == "vid999"
+    assert client._videos.insert_kwargs["body"]["snippet"]["description"] == "A great song."
