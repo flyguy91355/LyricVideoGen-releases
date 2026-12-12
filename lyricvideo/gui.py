@@ -1916,6 +1916,21 @@ class LyricVideoGUI:
         if self._pass_mark_at_open is not None and self.settings.timing_pass_percent != self._pass_mark_at_open:
             self._apply_pass_mark_change()
         self._pass_mark_at_open = None
+        self._refresh_create_style_choices()
+
+    def _refresh_create_style_choices(self) -> None:
+        """The Create a Song Style menu offers only the styles Settings allows (ai_song_styles, owner 2026-12-11); a choice
+        no longer allowed moves to the first one that is. Nothing to do before the section is first built."""
+        menu = getattr(self, "create_style_menu", None)
+        if menu is None:
+            return
+        from .song_maker import allowed_styles
+
+        styles = allowed_styles(self.settings.ai_song_styles)
+        menu.configure(values=styles)
+        if self.create_style_var.get() not in styles:
+            self.create_style_var.set(styles[0])
+            self._refresh_band_choices()
 
     def _apply_pass_mark_change(self) -> None:
         """What counts as a good video moved: every list built from the timing pass mark is stale (an open one re-scans in
@@ -1947,10 +1962,11 @@ class LyricVideoGUI:
 
     def _build_create_song_section(self, content) -> None:
         """Voice, style, band (the roster's pick for that voice and style, changeable) and one sentence about the song."""
-        from .song_maker import STYLES, VOICES
+        from .song_maker import VOICES, allowed_styles
 
+        styles = allowed_styles(self.settings.ai_song_styles)
         self.create_voice_var = tk.StringVar(value=VOICES[0])
-        self.create_style_var = tk.StringVar(value=next(iter(STYLES)))
+        self.create_style_var = tk.StringVar(value=styles[0])
         self.create_band_var = tk.StringVar()
         row = ctk.CTkFrame(content, fg_color="transparent")
         row.pack(fill="x", padx=8, pady=(4, 4))
@@ -1958,8 +1974,9 @@ class LyricVideoGUI:
         ctk.CTkOptionMenu(row, values=list(VOICES), variable=self.create_voice_var, width=90,
                           command=lambda _v: self._refresh_band_choices()).pack(side="left", padx=(0, 12))
         ctk.CTkLabel(row, text="Style:").pack(side="left", padx=(0, 4))
-        ctk.CTkOptionMenu(row, values=list(STYLES), variable=self.create_style_var, width=150,
-                          command=lambda _v: self._refresh_band_choices()).pack(side="left", padx=(0, 12))
+        self.create_style_menu = ctk.CTkOptionMenu(row, values=styles, variable=self.create_style_var, width=150,
+                                                   command=lambda _v: self._refresh_band_choices())
+        self.create_style_menu.pack(side="left", padx=(0, 12))
         ctk.CTkLabel(row, text="Band:").pack(side="left", padx=(0, 4))
         # A combo box: pick a roster band, or type a new band's name.
         self.create_band_menu = ctk.CTkComboBox(row, values=[""], variable=self.create_band_var, width=220)
@@ -2089,7 +2106,7 @@ class LyricVideoGUI:
     def _run_create_song(self, voice: str, style: str, band: str, about: str, scheduled: bool = False) -> None:
         """Makes the song (song_maker.create_song), then runs it through the pipeline exactly like Generate. A scheduled
         song picks its own voice, style, band and About (plan_scheduled_song) and is counted for today."""
-        from .song_maker import create_song, load_roster, plan_scheduled_song, record_scheduled_song
+        from .song_maker import allowed_styles, create_song, load_roster, plan_scheduled_song, record_scheduled_song
 
         writer = _QueueWriter(self._queue)
         old_stdout, old_stderr = sys.stdout, sys.stderr
@@ -2097,7 +2114,8 @@ class LyricVideoGUI:
         try:
             client = anthropic.Anthropic()
             if scheduled:
-                voice, style, band, about = plan_scheduled_song(client, load_roster())
+                voice, style, band, about = plan_scheduled_song(client, load_roster(),
+                                                                styles=allowed_styles(self.settings.ai_song_styles))
                 print(f"Scheduled song (Settings: New AI songs to make per day): {voice} {style}, band: {band}.\nAbout: {about}")
             created = create_song(
                 PROJECT_ROOT / "work", voice, style, about, band, client, os.environ.get("REPLICATE_API_TOKEN", ""),

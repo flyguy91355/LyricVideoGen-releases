@@ -155,6 +155,8 @@ class Settings:
                                               # wait before automatically retrying pending uploads
     scheduled_songs_per_day: int = 0         # owner, 2026-10-31: the app makes this many new AI songs a day by itself
                                               # (song_maker.plan_scheduled_song); 0 = off. Each waits in Flagged to be watched.
+    ai_song_styles: str = ""                 # owner, 2026-12-11: comma-separated song_maker.STYLES names new AI songs
+                                              # (scheduled and Create a Song) may use; blank = all (allowed_styles)
 
     def render_kwargs(self) -> dict:
         """The subset of these settings that draw_scene()/draw_chord_bar() (via

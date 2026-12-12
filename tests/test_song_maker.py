@@ -88,6 +88,38 @@ def test_claudes_song_is_asked_again_until_it_is_usable():
     assert sung_lines(plan.lyrics)[0] == "line 0 of the verse" and "[Chorus]" not in sung_lines(plan.lyrics)
 
 
+def test_two_titles_that_differ_only_by_case_punctuation_or_a_plural_s_are_the_same_title():
+    from lyricvideo.song_maker import title_key
+
+    assert title_key("Same Old Lights") == title_key("same old light!") == title_key("The Same Old Light")
+    assert title_key("Same Old Light") != title_key("Old Light") and title_key("Glass") == title_key("glass")
+
+
+def test_a_title_already_used_or_nearly_so_is_asked_again():
+    """Owner, 2026-12-11: Same Old Light and Same Old Lights -- two scheduled songs, nearly one title."""
+    claude = FakeClaude({**PLAN, "title": "Same Old Lights"}, PLAN)
+
+    plan = write_song(claude, "Female", "Hard rock", "x", ROSTER["artists"][0], taken=["Same Old Light", "Other"])
+
+    assert plan.title == "Wrong Turn" and len(claude.prompts) == 2
+    assert "Same Old Light" in claude.prompts[0] and "Other" in claude.prompts[0]     # told which titles are taken
+
+
+def test_a_new_song_is_told_every_title_already_in_work_and_on_the_roster(tmp_path, quick):
+    roster_path = tmp_path / "roster.json"
+    roster_path.write_text(json.dumps({"artists": [dict(ROSTER["artists"][0], songs=[{"title": "Roster Song"}])]}),
+                           encoding="utf-8")
+    (tmp_path / "work" / "old").mkdir(parents=True)
+    (tmp_path / "work" / "old" / "song_info.json").write_text(json.dumps({"title": "Wrong Turns"}), encoding="utf-8")
+    claude = FakeClaude(PLAN, {**PLAN, "title": "Brand New"})
+
+    made = create_song(tmp_path / "work", "Female", "Hard rock", "x", "Burning Ember", claude, "token",
+                       roster_path=roster_path, http_client=FakeReplicate())
+
+    assert made.title == "Brand New"                                   # "Wrong Turn" ~ the folder's "Wrong Turns"
+    assert "Roster Song" in claude.prompts[0] and "Wrong Turns" in claude.prompts[0]
+
+
 def test_the_song_prompt_never_asks_for_chords_a_guitarist_can_play_along_with():
     # 2026-11-05: those words made Claude write the chords as lyric lines under [Intro]/[Solo] (18 of 36 test replies;
     # 0 of 54 without them), and MiniMax sang them (Hands Like My Father's, Thunder Keeps Me Company, Cracked Bowl Kitchen).
@@ -219,6 +251,36 @@ def test_a_scheduled_song_picks_a_style_and_voice_then_a_roster_band_or_a_new_on
     assert plan == ("Male", "Acoustic", "Copperleaf", "a long drive home")
     assert "a porch at dusk" in claude.prompts[0]                    # told what earlier songs were about
     assert song_maker.plan_scheduled_song(FakeClaude({"about": "x"}), roster, rng=_Picks("Male", new_band=True))[2] == NEW_BAND
+
+
+def test_allowed_styles_reads_the_owners_list_and_blank_means_every_style(capsys):
+    from lyricvideo.song_maker import STYLES, allowed_styles
+
+    assert allowed_styles("") == allowed_styles("  ") == list(STYLES)
+    assert allowed_styles("classic rock, Soft rock ,BLUES ROCK") == ["Classic rock", "Soft rock", "Blues rock"]
+    assert allowed_styles("Polka, Blues rock, Blues rock") == ["Blues rock"]          # an unknown name is skipped
+    assert "Polka" in capsys.readouterr().out
+    assert allowed_styles("Polka") == list(STYLES)                                   # nothing usable: every style
+
+
+class _Recorder(_Picks):
+    def __init__(self, voice, new_band):
+        super().__init__(voice, new_band)
+        self.offered = []
+
+    def choice(self, options):
+        self.offered.append(list(options))
+        return super().choice(options)
+
+
+def test_a_scheduled_song_only_picks_from_the_allowed_styles():
+    """Owner, 2026-12-11: "way too many songs that are country . i want only rock, soft rock, blues rock"."""
+    rng = _Recorder("Male", new_band=True)
+
+    plan = song_maker.plan_scheduled_song(FakeClaude({"about": "x"}), ROSTER, rng=rng, styles=["Blues rock", "Soft rock"])
+
+    assert ["Blues rock", "Soft rock"] in rng.offered and plan[1] == "Blues rock"
+    assert not any("Country" in options for options in rng.offered)
 
 
 def test_scheduled_songs_stop_for_the_day_once_made_or_after_three_failures(tmp_path):

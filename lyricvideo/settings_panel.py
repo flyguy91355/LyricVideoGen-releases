@@ -522,6 +522,7 @@ class SettingsPanel(ctk.CTkScrollableFrame):
         # Owner, 2026-10-31: "confusing, probably needs a wording change" -- every label says what it controls.
         self._slider("scheduled_songs_per_day", "New AI songs to make per day", 0, 3, 3,
                      lambda v: f"{int(v)}/day" if int(v) else "off")
+        self._text("ai_song_styles", "AI song styles (blank = all)")
 
         self._section("EASY CHORD (capo) videos")
         self._check("generate_easy_chord_versions",

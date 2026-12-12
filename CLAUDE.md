@@ -15,15 +15,15 @@ the flagged backlog (below). Specs/plans live in `docs/superpowers/`. History: `
   LF, `*.bat` CRLF.
 - **GUI** (`gui.py`, CustomTkinter; desktop icon or the launcher): pick an audio file -- title/artist/lyrics are
   identified and fetched, chords detected; the title field is an optional override (its live YouTube-title preview
-  is not fed into it) -- then Generate. Picking another file always clears the identified artist and identifies the
+  is not fed into it) -- then Generate. Picking another file clears the identified artist and identifies the
   new one (an identify-filled title is replaced, a typed one kept). "New
-  Song" resets the form; the work dir falls back to the file name until identify finishes. Left column: form/Generate/Redo/log/progress; right: YouTube status/Connect, "⚙ Settings",
+  Song" resets the form; the work dir is the file name until identify finishes. Left column: form/Generate/Redo/log/progress; right: YouTube status/Connect, "⚙ Settings",
   comment panels.
   - Startup is lazy: `import lyricvideo.gui` loads none of torch, torchaudio, moviepy, anthropic,
     googleapiclient, tensorflow, crema (gui's `_LazyAnthropic`, assemble's `_load_moviepy`).
   - Quit: X and
     Relaunch Now ask first (`_confirm_quit_if_busy`) while a Generate/Redo/Batch, any YouTube upload or an Apply
-    Update runs (closing kills it; no resume). `_shut_down` withdraws, then destroys the window; `_closing`
+    Update runs (closing kills it; no resume). `_shut_down` withdraws then destroys the window; `_closing`
     stops new scans.
   - Work folders (`batch.work_dir_for`, `holds_other_recording(folder, artist, audio_path=None)`): a folder holding
     this very file's copy (same name+size) is this song; else one whose `song_info.json` artist is known and differs
@@ -56,11 +56,11 @@ the flagged backlog (below). Specs/plans live in `docs/superpowers/`. History: `
    consensus + MusicBrainz-by-duration; written atomically to `song_info.json`, with `artists` (MusicBrainz's credited
    names) on a fresh identify. An MP3 with no Xing/VBRI header is measured by decoding (`decoded_duration`). Tag and
    MusicBrainz titles use `text_clean.strip_title_noise` (a leading number is kept: "19-2000"); filename titles use
-   `clean_title`, which strips only a leading-zero or 1-2 digit "N. "/"N) " track number ("747 - Song" keeps it).
+   `clean_title` strips only a leading-zero or 1-2 digit "N. "/"N) " track number ("747 - Song" keeps it).
    `--title` overrides display/filename only (never artist or lyrics search). A resume past identify re-runs it when song_info.json is missing,
    unreadable or has no title.
 2. **separate** (`separate.py`) -- Demucs two-stem split on `compute_device()`: `cuda` only when torch sees a GPU AND
-   its build has kernels for that compute capability (`cuda_build_supports_device()`, issue #5), else `cpu`, logged;
+   its build has kernels for that compute capability (`cuda_build_supports_device()`), else `cpu`, logged;
    `LYRICVIDEO_DEVICE=cpu|cuda` overrides; an auto-picked GPU failure retries once on CPU. Output
    `work_dir/htdemucs/<audio_stem>/{vocals,no_vocals}.wav` is what `--stage` resumes from; missing stems re-run
    Demucs; its output relays through `sys.stdout` (`_run_demucs`). Stems >3% shorter than song_info's duration are
@@ -231,11 +231,12 @@ as 'not built -- <reason>', and calls `release_memory()` per song. deep_review's
 
 `song_maker.py`: Voice/Style/Band/About -> Claude writes title/key/BPM/chords/words (no 'a guitarist can
 play along with': chords became lyrics) -> MiniMax Music 2.6 (Replicate, $0.35/song) -> `work/<slug>/` (tagged
-mp3, `.txt` sidecar, `AI_GENERATED.txt`, `ai_song.json`) -> pipeline. Band: picked from `~/PlayAlongVideoProductionArtists/roster.json` (`style`/`voice`), a
+mp3, `.txt` sidecar, `AI_GENERATED.txt`, `ai_song.json`) -> pipeline. Band: from `~/PlayAlongVideoProductionArtists/roster.json` (`style`/`voice`), a
 typed name (asks MusicBrainz) or Claude's. `ai_song.json` = held until Mark Verified/Upload Anyway
 (`waits_to_be_watched`); key: the asked-for one if the chords match, else the chords' if Claude reading them agrees
-`Settings.scheduled_songs_per_day` (0 off): every 20 min if idle; random style/voice, a roster band or a new
-one (equal odds), Claude's About (`plan_scheduled_song`); `scheduled_songs.json` counts the day (3 fails stop it).
+`Settings.scheduled_songs_per_day` (0 off): every 20 min if idle; random voice, a `Settings.ai_song_styles` style
+(`allowed_styles`; blank = all; Style menu too), a roster band or a new one (equal odds), Claude's About
+(`plan_scheduled_song`); a used title is asked again (`title_key`); `scheduled_songs.json` counts the day (3 fails stop it).
 
 ## Redo an Existing Song
 
@@ -301,15 +302,14 @@ against the public, unlisted `flyguy91355/LyricVideoGen-releases`, and `apply.py
 -- allows `lyricvideo/`, `deep_review/`, `scripts/`, `tests/`, `docs/`, `requirements.txt`, `CLAUDE.md`, a bare
 top-level `*.py`/`*.sh`/`*.bat`; denies (always wins) `.env`, `songs/`, `work/`, `.venv/`. `cut_release.sh` ships that
 same set (`test_update_manifest.py` keeps them in step) plus `RELEASE_MANIFEST`; `copy_updatable_files` then
-removes allow-listed regular files the previous applied release shipped and this one does not (install-root
+removes allow-listed files the previous release shipped and this one does not (install-root
 `.release_manifest`, gitignored). `gui.py` checks once on launch, off Tk; a banner opens a centered
-modal with the notes, Apply Update (its confirm is
-parented to `self._update_dialog_window`) then Relaunch Now. Apply Update is refused during a render or
+modal: notes, Apply Update (confirm parented to `self._update_dialog_window`), Relaunch Now. Apply Update is refused during a render or
 upload, one at a time (`_update_apply_in_progress`); Close/X only HIDE it during an apply; `_poll_update_queue` handles each message alone, always reschedules.
 `self.top_frame` (the banner's `before=` anchor) must be `.pack()`-managed. Cut a release with
 `scripts/cut_release.sh <version-tag> <notes-file>`: it exports committed `HEAD` (`git show`, not the working tree),
 re-applies `chmod +x` to `100755` paths; with `apply.py` it stops a stale release reverting newer commits.
-The owner runs this checkout; releases keep the banner meaningful.
+Owner runs this checkout; releases keep it current.
 
 ## YouTube upload + channel management
 
@@ -402,7 +402,7 @@ paragraphs starting '📌 Song key:'/'📌 Correction' count; `apply_key_note` k
 tracked (3 searches/attempt, 5-cent/song cap, skips 85%+ untouched). It never
 redoes an EASY variant (a fixed original re-renders its existing one), skips key-only songs (`waiting_for_key`) and songs on verify_lyrics' unchecked hold (UNKNOWN). A lyric-text concern is never cleared by a timing pass
 (`diagnosis.is_lyric_text_concern`); checks use `Settings.timing_pass_percent`. `--dry-run` writes nothing. A
-failed review restores `lyrics_owner.txt` byte for byte (copy in the first `redo_backup_*`). Needs-human
+failed review restores `lyrics_owner.txt` exactly (copy in the first `redo_backup_*`). Needs-human
 markers are flat files (`<song>__easychords.txt`).
 
 ## Persistence invariants
@@ -417,6 +417,5 @@ read-modify-write under a lock, and a corrupt `cleared_songs.json`/`redone_songs
 ```
 
 `tests/conftest.py` gives each test a throwaway HOME/USERPROFILE, set before any import (not XDG_CACHE_HOME):
-the suite never touches the real `~/.playalongvideoproduction`. Real-window tests
-create their root with `_new_ctk_root(ctk)`.
+never the real `~/.playalongvideoproduction`. Real-window tests create their root with `_new_ctk_root(ctk)`.
 Tests write only under `tmp_path`.

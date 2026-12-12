@@ -30,6 +30,22 @@ def test_the_band_menu_offers_the_rosters_band_for_the_voice_and_style(app):
     assert list(app.create_band_menu.cget("values")) == ["Burning Ember", NEW_BAND, "Copperleaf"]
 
 
+def test_the_style_menu_offers_only_the_styles_settings_allow(app):
+    app.settings.ai_song_styles = "Soft rock, Blues rock"
+    app._build_create_song_section(ctk.CTkFrame(app.root))
+
+    assert list(app.create_style_menu.cget("values")) == ["Soft rock", "Blues rock"]
+    assert app.create_style_var.get() == "Soft rock"
+    app.create_style_var.set("Blues rock")
+    app.settings.ai_song_styles = ""                                  # blank: every style again; the choice is kept
+    app._refresh_create_style_choices()
+    assert list(app.create_style_menu.cget("values")) == list(song_maker.STYLES)
+    assert app.create_style_var.get() == "Blues rock"
+    app.settings.ai_song_styles = "Classic rock"                      # a choice no longer allowed moves to one that is
+    app._refresh_create_style_choices()
+    assert app.create_style_var.get() == "Classic rock"
+
+
 def test_a_song_is_not_started_without_a_sentence_about_it(app, monkeypatch):
     errors = []
     monkeypatch.setattr(gui.messagebox, "showerror", lambda title, text: errors.append(text))
@@ -123,7 +139,10 @@ def test_a_scheduled_song_picks_itself_and_is_counted_made_or_failed(app, monkey
     counted, ran = [], []
     monkeypatch.setattr(gui, "anthropic", type("A", (), {"Anthropic": staticmethod(lambda: "claude")}))
     monkeypatch.setattr(song_maker, "load_roster", lambda: {"artists": []})
-    monkeypatch.setattr(song_maker, "plan_scheduled_song", lambda client, roster: ("Male", "Folk", NEW_BAND, "a river"))
+    offered = []
+    monkeypatch.setattr(song_maker, "plan_scheduled_song",
+                        lambda client, roster, styles=None: offered.append(styles) or ("Male", "Folk", NEW_BAND, "a river"))
+    app.settings.ai_song_styles = "Soft rock, Blues rock"
     monkeypatch.setattr(song_maker, "record_scheduled_song", lambda made: counted.append(made))
     monkeypatch.setattr(LyricVideoGUI, "_run_worker", lambda self, *a: ran.append(a))
     made = song_maker.CreatedSong("River", "New Band", tmp_path / "river", tmp_path / "river" / "River.mp3")
@@ -133,6 +152,7 @@ def test_a_scheduled_song_picks_itself_and_is_counted_made_or_failed(app, monkey
     app._run_create_song("", "", "", "", scheduled=True)
 
     assert calls == [(("Male", "Folk", "a river", NEW_BAND), {"scheduled": True})]
+    assert offered == [["Soft rock", "Blues rock"]]                 # Settings' AI song styles
     assert counted == [True] and ran == [(made.audio_path, made.work_dir, "River")]
 
     monkeypatch.setattr(song_maker, "create_song", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("MiniMax")))

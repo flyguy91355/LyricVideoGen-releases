@@ -249,11 +249,29 @@ def write_about(anthropic_client, voice: str, style: str, recent: list[str], mod
     raise RuntimeError("Claude did not suggest what the song is about; try again.")
 
 
-def plan_scheduled_song(anthropic_client, roster: dict, rng=random) -> tuple[str, str, str, str]:
+def allowed_styles(setting: str) -> list[str]:
+    """The STYLES a new AI song may use: Settings.ai_song_styles, comma-separated, any case (owner, 2026-12-11: "way too
+    many songs that are country . i want only rock, soft rock, blues rock ... till i change it again"). Blank -- or
+    nothing usable in it -- means every style; a name that is not a style is skipped, and said."""
+    by_name = {name.lower(): name for name in STYLES}
+    chosen: list[str] = []
+    for part in (setting or "").split(","):
+        name = part.strip()
+        if not name:
+            continue
+        style = by_name.get(name.lower())
+        if style is None:
+            print(f"AI song styles: '{name}' is not one of the styles ({', '.join(STYLES)}); skipped.")
+        elif style not in chosen:
+            chosen.append(style)
+    return chosen or list(STYLES)
+
+
+def plan_scheduled_song(anthropic_client, roster: dict, rng=random, styles: list[str] | None = None) -> tuple[str, str, str, str]:
     """(voice, style, band, about) for a scheduled song (owner, 2026-10-31: random, "we want to add new bands as well"):
-    a random style and voice, then one of its roster bands or a new band, each equally likely -- so a style with no band
-    gets one, and new bands come less often as a style fills up."""
-    style, voice = rng.choice(list(STYLES)), rng.choice(VOICES)
+    a random style (of `styles`, allowed_styles' answer; None = every style) and voice, then one of its roster bands or a
+    new band, each equally likely -- so a style with no band gets one, and new bands come less often as it fills up."""
+    style, voice = rng.choice(list(styles or STYLES)), rng.choice(VOICES)
     band = rng.choice(bands_for(roster, voice, style) + [NEW_BAND])
     recent = [s.get("about", "") for a in roster["artists"] for s in a.get("songs", []) if s.get("about")]
     return voice, style, band, write_about(anthropic_client, voice, style, recent)
@@ -285,7 +303,33 @@ def record_scheduled_song(made: bool, today: str | None = None, path: Path | Non
     atomic_write_text(path, json.dumps(state))
 
 
-def write_song(anthropic_client, voice: str, style: str, about: str, band: dict, model: str = "claude-sonnet-5") -> SongPlan:
+def title_key(title: str) -> str:
+    """A title as it is compared for being already used: case, punctuation, a leading "The" and a plural 's' do not count
+    (owner, 2026-12-11: scheduled songs "Same Old Light" and "Same Old Lights" -- "one of them needs a name change")."""
+    words = re.findall(r"[a-z0-9]+", title.lower())
+    if words[:1] == ["the"] and len(words) > 1:
+        words = words[1:]
+    return " ".join(w[:-1] if len(w) > 3 and w.endswith("s") else w for w in words)
+
+
+def taken_titles(work_root: Path, roster: dict) -> list[str]:
+    """Every title a new song must not repeat: the roster's songs and every song folder's song_info.json title."""
+    titles = {str(s.get("title") or "").strip() for a in roster.get("artists", []) for s in a.get("songs", [])}
+    for info in Path(work_root).glob("*/song_info.json"):
+        try:
+            titles.add(str(json.loads(info.read_text(encoding="utf-8")).get("title") or "").strip())
+        except (OSError, ValueError, AttributeError):
+            continue
+    return sorted(t for t in titles if t)
+
+
+def write_song(
+    anthropic_client, voice: str, style: str, about: str, band: dict, model: str = "claude-sonnet-5", *,
+    taken: list[str] | tuple[str, ...] = (),
+) -> SongPlan:
+    """`taken` (taken_titles): titles already used; a plan whose title is one of them, by title_key, is asked again."""
+    taken_keys = {title_key(t) for t in taken}
+    avoid = f"- The title must not be any of these, or nearly one of them: {'; '.join(taken)}.\n" if taken else ""
     prompt = (
         f"Write an original {style} song for the band {band['name']}, sung by a {voice.lower()} lead singer.\n"
         f"What it is about: {about.strip()}\n\n"
@@ -293,6 +337,7 @@ def write_song(anthropic_client, voice: str, style: str, about: str, band: dict,
         # Never "chords a guitarist can play along with" here (2026-11-05): with those words Claude wrote the chords as
         # lyric lines under [Intro]/[Solo] in 18 of 36 test replies (0 of 54 without), and MiniMax sang them.
         "- A fresh title, and a key, tempo and 3-5 chords (a common guitar key).\n"
+        f"{avoid}"
         "- Lyrics with section tags on their own lines: [Intro], [Verse], [Pre Chorus], [Chorus], [Bridge], [Interlude], "
         "[Solo], [Outro]. Shape: Intro, Verse, Chorus, Verse, Chorus, Bridge, Chorus, Outro (a Pre Chorus is fine). An "
         "instrumental section is just its tag. About 3 minutes long.\n"
@@ -306,6 +351,8 @@ def write_song(anthropic_client, voice: str, style: str, about: str, band: dict,
     for _attempt in range(_ATTEMPTS):
         data = _ask_json(anthropic_client, prompt, 3000, model)
         problem = _plan_problem(data)
+        if not problem and title_key(str(data["title"])) in taken_keys:
+            problem = f"the title '{str(data['title']).strip()}' is already used"
         if not problem:
             return SongPlan(
                 title=str(data["title"]).strip().strip('"'), key=str(data["key"]).strip(), bpm=int(round(data["bpm"])),
@@ -400,7 +447,7 @@ def create_song(
         roster["artists"].append(band)
         print(f"New band: {band['name']} ({band['genre']}).")
     print(f"Writing the song for {band['name']}...")
-    plan = write_song(anthropic_client, voice, style, about, band)
+    plan = write_song(anthropic_client, voice, style, about, band, taken=taken_titles(work_root, roster))
     prompt = music_prompt(voice, style, band, plan)
     print(f'"{plan.title}" -- {plan.key}, {plan.bpm} BPM, chords {", ".join(plan.chords)}.')
 

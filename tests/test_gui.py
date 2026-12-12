@@ -2069,6 +2069,7 @@ def _settings_change_stub(percents, invalidated, previews=None):
         _invalidate_pending_list=lambda: invalidated.append("pending"),
         _invalidate_flagged_list=lambda: invalidated.append("flagged"),
         _invalidate_easy_chord_backfill_list=lambda: invalidated.append("easy"),
+        _refresh_create_style_choices=lambda: None,
     )
     stub.root = _FakeAfterRoot()
     for name in ("_schedule_settings_preview", "_flush_settings_preview", "_apply_pass_mark_change"):
