@@ -167,6 +167,8 @@ def test_render_kwargs_maps_resolution_and_colors():
         "show_chord_legend": True,
         "chord_legend_scale": 1.0,
         "chord_diagram_panel_alpha": 235,
+        "show_lyric_chords": True,
+        "lyric_chord_color": (255, 210, 63),
         "min_hold_seconds": 2.0,
         "image_transition_seconds": 0.25,
         "lyric_preview_lead_seconds": 3.0,
@@ -387,3 +389,11 @@ def test_the_melody_tab_is_on_by_default_and_can_be_turned_off(tmp_path):
     Settings(show_melody_tab=False).save(path)
     assert Settings.load(path).show_melody_tab is False
     assert Settings.from_dict({"show_melody_tab": "yes"}).show_melody_tab is True       # a wrong type -> the default
+
+
+def test_chord_names_over_lyrics_are_on_and_yellow_by_default():
+    kwargs = Settings().render_kwargs()
+
+    assert kwargs["show_lyric_chords"] is True
+    assert kwargs["lyric_chord_color"] == (255, 210, 63)
+    assert Settings(lyric_chord_color="#00ff00", show_lyric_chords=False).render_kwargs()["lyric_chord_color"] == (0, 255, 0)

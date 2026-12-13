@@ -5468,3 +5468,15 @@ DLLs on PATH (torchcodec) -- an environment requirement, not a code one.
   Per line (>= 85% of >= 3 judged, agreed notes only): WT 10/25 lines, HoG 16/22, SOL 44/51, no disputed note shown.
 - CLAUDE.md render bullets were tightened (Atomic output, Backgrounds, Lyrics, Overlays, Count-in, Scans, Settings
   popup, SettingsPanel) to fit the melody tab bullet under the 40,000-byte cap; nothing was dropped.
+
+## Chord names over the lyric words (2026-12-13, v2.0.137; spec docs/superpowers/specs/2026-12-13-chords-over-lyrics-design.md)
+
+- A viewer asked for the chords in the lyrics. Owner chose "on top" (like a printed chord sheet, "more accurate") over
+  inline parentheses, and yellow (#ffd23f) from a mockup of blue/yellow/pink on a dark warm and a blue night picture:
+  blue faded on blue pictures; yellow keeps clear of the white lyrics, green sung-word box, blue chord bar and the
+  orange lead tab. On the two most yellow pictures in the library the black outline keeps it readable (owner asked).
+- Placement: chord playing at the line's first word; a change within 0.35 s of a word's start sits on that word
+  (Wonderful Tonight: D 0.12 s before "evening" -> on "evening"); otherwise partway along the held word by time (C 70%
+  along "evening"); N.C. never printed, a repeat printed once, labels kept 10 px apart. Every lyric row keeps its
+  chord row (lines never jump); a chordless song gets none. Only 80 of 31,213 real lines wrap.
+- CLAUDE.md: render/GUI-list/comment bullets tightened again to fit (Remove's "files untouched" kept).

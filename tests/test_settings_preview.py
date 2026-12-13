@@ -77,3 +77,12 @@ def test_render_preview_frame_shows_the_melody_tab_strip_only_when_on():
 
     bottom = int(on.shape[0] * 0.93)
     assert not np.array_equal(on[bottom:], off[bottom:])
+
+
+def test_render_preview_frame_shows_chord_names_only_when_on():
+    def yellow(settings):
+        a = np.asarray(render_preview_frame(settings)).astype(int)
+        return int((np.abs(a - np.array([255, 210, 63])).max(axis=2) <= 30).sum())
+
+    assert yellow(Settings(show_lyric_chords=True)) > 3
+    assert yellow(Settings(show_lyric_chords=False)) == 0

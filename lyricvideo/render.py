@@ -17,6 +17,10 @@ WORD_HIGHLIGHT_BG_COLOR = (46, 204, 113)     # bright green -- box behind alread
 WORD_HIGHLIGHT_TEXT_COLOR = (255, 255, 255)  # white text on top of the highlight box
 TEXT_STROKE_COLOR = (0, 0, 0)                # black outline so text reads over any background
 TEXT_STROKE_WIDTH = 3
+LYRIC_CHORD_COLOR = (255, 210, 63)           # chord names over the lyric words (owner, 2026-12-13): yellow
+LYRIC_CHORD_SIZE_FRAC = 0.72                 # their size, as a share of the lyric size
+_LYRIC_CHORD_GAP = 6                         # pixels between a chord name and the lyric row under it
+_LYRIC_CHORD_SPACING = 10                    # pixels kept between two chord names
 
 # Chord bar geometry at the default FRAME_SIZE (landscape), ported from LyricChord's
 # compute_layout()'s landscape branch (frames.py). Kept as module constants for the
@@ -254,7 +258,7 @@ def _split_line_into_rows(words: list, draw, font, max_width: float) -> list:
     return rows
 
 
-def _rows_and_block_height(words: list, draw, font, max_width: float) -> tuple:
+def _rows_and_block_height(words: list, draw, font, max_width: float, band: float = 0.0) -> tuple:
     """Wraps `words` (see _split_line_into_rows) and reports the total pixel
     height that block of rows will occupy once drawn. Shared by
     _draw_line_words (to center its stacked rows) and draw_scene (to space
@@ -262,36 +266,48 @@ def _rows_and_block_height(words: list, draw, font, max_width: float) -> tuple:
     rows can never collide with the line below it -- real bug, 2026-09-09:
     the lyric-wrap fix let a long line take multiple rows without ever
     widening the fixed single-row gap between it and the next line preview,
-    so the two rendered on top of each other)."""
+    so the two rendered on top of each other). `band`: the chord-name row above every lyric row (lyric_chords)."""
     if not words:
         return [], 0.0
     rows = _split_line_into_rows(words, draw, font, max_width)
     ascent, descent = font.getmetrics()
     text_height = ascent + descent
-    row_height = text_height + _ROW_GAP
+    row_height = band + text_height + _ROW_GAP
     total_height = row_height * len(rows) - _ROW_GAP
     return rows, total_height
 
 
-def _draw_line_words(draw, y, scene_line: SceneLine, font, is_current: bool, text_color, frame_width: int) -> None:
+def _draw_line_words(draw, y, scene_line: SceneLine, font, is_current: bool, text_color, frame_width: int,
+                     chord_font=None, chord_color=LYRIC_CHORD_COLOR) -> None:
+    """`chord_font`: lyric_chords is on -- every row gets a chord-name row above it (the same height whether or not
+    this line has any chord, so lines never jump), and the line's chord names are drawn there."""
     words = scene_line.words
     if not words:
         return
 
+    band = 0.0
+    if chord_font is not None:
+        chord_ascent, chord_descent = chord_font.getmetrics()
+        band = chord_ascent + chord_descent + _LYRIC_CHORD_GAP
     max_width = frame_width * _MAX_LINE_WIDTH_FRAC
-    rows, total_height = _rows_and_block_height(words, draw, font, max_width)
+    rows, total_height = _rows_and_block_height(words, draw, font, max_width, band)
 
     space_w = draw.textlength(" ", font=font)
     ascent, descent = font.getmetrics()
     text_height = ascent + descent
-    row_height = text_height + _ROW_GAP
+    row_height = band + text_height + _ROW_GAP
     start_y = y - (total_height - text_height) / 2  # center the stacked rows around the original y
 
+    marks_by_word: dict[int, list] = {}
+    for mark in scene_line.chords if chord_font is not None else []:
+        marks_by_word.setdefault(mark.word_index, []).append(mark)
+    word_index = 0
     for row_idx, row in enumerate(rows):
-        row_y = start_y + row_idx * row_height
+        row_y = start_y + row_idx * row_height + band
         widths = [draw.textlength(w.text, font=font) for w in row]
         total_w = sum(widths) + space_w * max(len(row) - 1, 0)
         x = (frame_width - total_w) / 2
+        chord_right = -float("inf")
 
         for word, w_width in zip(row, widths):
             # Karaoke-style sweep: a highlight box appears behind each word the
@@ -313,7 +329,18 @@ def _draw_line_words(draw, y, scene_line: SceneLine, font, is_current: bool, tex
                 (x, row_y), word.text, font=font, fill=text_fill,
                 stroke_width=TEXT_STROKE_WIDTH, stroke_fill=TEXT_STROKE_COLOR,
             )
+            for mark in sorted(marks_by_word.get(word_index, []), key=lambda m: m.fraction):
+                label = _display_chord_label(mark.label)
+                label_w = draw.textlength(label, font=chord_font)
+                chord_x = max(x + mark.fraction * w_width, chord_right + _LYRIC_CHORD_SPACING)
+                chord_x = min(chord_x, frame_width - label_w - TEXT_STROKE_WIDTH)
+                draw.text(
+                    (chord_x, row_y - band), label, font=chord_font, fill=chord_color,
+                    stroke_width=TEXT_STROKE_WIDTH, stroke_fill=TEXT_STROKE_COLOR,
+                )
+                chord_right = chord_x + label_w
             x += w_width + space_w
+            word_index += 1
 
 
 def draw_scene(
@@ -324,10 +351,18 @@ def draw_scene(
     text_color: tuple[int, int, int] = CURRENT_LINE_UNSUNG_COLOR,
     frame_size: tuple[int, int] = FRAME_SIZE,
     tab_strip: bool = False,
+    lyric_chords: bool = False,
+    lyric_chord_color: tuple[int, int, int] = LYRIC_CHORD_COLOR,
 ) -> Image.Image:
+    """`lyric_chords`: chord names over the lyric words (each SceneLine's `chords`), in `lyric_chord_color`."""
     frame = background.copy()
     draw = ImageDraw.Draw(frame)
     font = load_font(font_path, font_size)
+    chord_font = load_font(font_path, max(8, round(font_size * LYRIC_CHORD_SIZE_FRAC))) if lyric_chords else None
+    band = 0.0
+    if chord_font is not None:
+        chord_ascent, chord_descent = chord_font.getmetrics()
+        band = chord_ascent + chord_descent + _LYRIC_CHORD_GAP
 
     center_y = content_center_y(frame_size, tab_strip)
     ascent, descent = font.getmetrics()
@@ -340,11 +375,11 @@ def draw_scene(
     # wrapped line's lower rows collide with the line below it. Reduces to
     # exactly the original fixed single-row spacing when neither line wraps.
     block_heights = {
-        sl.distance_from_current: _rows_and_block_height(sl.words, draw, font, max_width)[1]
+        sl.distance_from_current: _rows_and_block_height(sl.words, draw, font, max_width, band)[1]
         for sl in scene.lines
     }
-    current_height = block_heights.get(0, single_row_height)
-    next_height = block_heights.get(1, single_row_height)
+    current_height = block_heights.get(0, single_row_height + band)
+    next_height = block_heights.get(1, single_row_height + band)
     step = (current_height + next_height) / 2 + _LINE_SPACING_PAD
 
     for sl in scene.lines:
@@ -353,7 +388,8 @@ def draw_scene(
         # start->end window) so the transition to the next line is a smooth
         # scroll instead of a snap.
         y = center_y + (sl.distance_from_current - scene.scroll_progress) * step
-        _draw_line_words(draw, y, sl, font, sl.is_current, text_color, frame_size[0])
+        _draw_line_words(draw, y, sl, font, sl.is_current, text_color, frame_size[0],
+                         chord_font=chord_font, chord_color=lyric_chord_color)
 
     return frame
 

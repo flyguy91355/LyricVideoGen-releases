@@ -504,6 +504,7 @@ class SettingsPanel(ctk.CTkScrollableFrame):
         self._slider("chord_next_size", "Chord (NEXT) size", 20, 60, 40, lambda v: f"{int(v)}")
         self._color("accent_color", "Accent (current chord)")
         self._color("text_color", "Lyric text")
+        self._color("lyric_chord_color", "Chord names over lyrics")
         self._color("dim_text_color", "Dim labels")
         self._color("panel_color", "Panel background")
         self._slider("panel_alpha", "Panel opacity", 0, 255, 51, lambda v: f"{int(v / 255 * 100)}%",
@@ -518,6 +519,7 @@ class SettingsPanel(ctk.CTkScrollableFrame):
         self._slider("chord_diagram_panel_alpha", "Chord chart background opacity", 0, 255, 51,
                      lambda v: f"{int(v / 255 * 100)}%", parse=_parse_percent_of_255)
         self._check("show_melody_tab", "Show melody tab (bottom)")
+        self._check("show_lyric_chords", "Chord names over lyrics")
 
         self._section("AI songs")
         # Owner, 2026-10-31: "confusing, probably needs a wording change" -- every label says what it controls.

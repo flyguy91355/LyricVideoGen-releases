@@ -55,6 +55,8 @@ class Settings:
     show_chord_legend: bool = True
     chord_legend_size: int = 100  # percent -- 100 = default box size, scaled/shrunk from there
     chord_diagram_panel_alpha: int = 235  # 0-255 -- near-opaque default, owner-tunable
+    show_lyric_chords: bool = True  # chord names over the lyric words (owner, 2026-12-13)
+    lyric_chord_color: str = "#ffd23f"  # their colour: yellow
     show_melody_tab: bool = True  # the scrolling melody tab strip along the bottom (melody_tab.py; owner, 2026-12-13)
 
     # --- Image pacing (layout.py / assemble.py) ---------------------------
@@ -190,6 +192,8 @@ class Settings:
             "show_chord_legend": self.show_chord_legend,
             "chord_legend_scale": self.chord_legend_size / 100.0,
             "chord_diagram_panel_alpha": self.chord_diagram_panel_alpha,
+            "show_lyric_chords": self.show_lyric_chords,
+            "lyric_chord_color": hex_to_rgb(self.lyric_chord_color),
             "min_hold_seconds": self.image_min_hold_seconds,
             "image_transition_seconds": self.image_transition_seconds,
             "lyric_preview_lead_seconds": self.lyric_preview_lead_seconds,

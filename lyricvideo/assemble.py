@@ -361,6 +361,8 @@ def assemble_video(
     chord_legend_labels: list[str] | None = None,
     show_chord_legend: bool = True,
     chord_legend_scale: float = 1.0,
+    show_lyric_chords: bool = False,
+    lyric_chord_color: tuple[int, int, int] = (255, 210, 63),
     chord_diagram_panel_alpha: int = 235,
     countdown_beats: int = 4,
     countdown_seconds: float = 0.0,
@@ -463,6 +465,10 @@ def assemble_video(
     strip_sections = [s for s in melody_tab.sections if any(s.start <= n.start < s.end for n in strip_notes)] \
         if tab_strip else []
 
+    # Chord names over the lyric words (owner, 2026-12-13): only when the song has a real chord to print -- a
+    # chordless song keeps its lyrics where they were.
+    lyric_chords = show_lyric_chords and any(e.label not in ("N", "X") for e in chord_track.events)
+
     def make_frame(T: float):
         # T is the OUTER video's own timeline, which runs countdown_duration longer than the song itself -- song_t < 0
         # means we're still in the count-in (owner, 2026-10-04: show the song's FIRST FRAME there -- image, lyrics,
@@ -476,7 +482,7 @@ def assemble_video(
         scene = build_scene(
             lines, song_t, chord_track=chord_track, audio_duration=duration,
             image_timeline=image_timeline, image_transition_seconds=image_transition_seconds,
-            lyric_preview_lead_seconds=lyric_preview_lead_seconds,
+            lyric_preview_lead_seconds=lyric_preview_lead_seconds, lyric_chords=lyric_chords,
         )
         if in_countdown:
             countdown_key = countdown_image_key()
@@ -503,7 +509,7 @@ def assemble_video(
             bg = crossfade_backgrounds(prev_bg, bg, scene.image_blend)
         frame = draw_scene(
             scene, bg, font_path, font_size=lyric_size, text_color=text_color, frame_size=frame_size,
-            tab_strip=tab_strip,
+            tab_strip=tab_strip, lyric_chords=lyric_chords, lyric_chord_color=lyric_chord_color,
         )
         chord_t = first_chord_start if in_countdown else song_t   # count-in: the FIRST chord to play, NOW
         frame = draw_chord_bar(

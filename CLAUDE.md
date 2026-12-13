@@ -103,7 +103,7 @@ the flagged backlog (below). Specs/plans live in `docs/superpowers/`. History: `
    judged against their song's transcript (`models.original_song_dir`). Whisper mishearing/skipping a real,
    correctly-placed line also scores "out of sync" (not in AI songs: `lyrics_certain`) -- Whisper Text (Flagged) is editable per
    row; Save Corrections (`owner_whisper.py`) synthesizes heard
-   words across its span, read by `corrected_heard_words()`/`_align_lyrics` (`add_corrections()`) -- never the placement itself. Anchors use a hinted listening (`lyric_hotwords()`:
+   words across its span, read by `corrected_heard_words()`/`_align_lyrics` (`add_corrections()`), never the placement. Anchors use a hinted listening (`lyric_hotwords()`:
    the owner's text, or a fetched candidate once verified) in
    `transcript_hinted.json` (`load_hinted_words`); the gate grades by plain `transcript.json`. `revalidate_hotwords.py` checks for regression. `owner_verified.py` (Mark
    Verified, or an
@@ -152,7 +152,8 @@ the flagged backlog (below). Specs/plans live in `docs/superpowers/`. History: `
    falls back to plain colour); `substitute_fallback_images` swaps remaining placeholders (`is_fallback_image`: one
    colour) for the nearest real one; all placeholders -> RuntimeError, nothing renders.
    **Shared image library** (spec 9-25; `use_image_library` gates only reuse; `image_library_min_score`
-   0.34 provisional: `scripts/preview_library_matches.py`): before buying, look in `~/PlayAlongVideoProductionImages/` (`image_library.py`) by local CLIP (`clip_embedder.py`; ~605 MB weights via `scripts/import_image_library.py` only). `LibrarySession` copies a hit into `images/`, files every purchase with its
+   0.34 provisional: `scripts/preview_library_matches.py`): before buying, look in `~/PlayAlongVideoProductionImages/` (`image_library.py`) by local CLIP (`clip_embedder.py`;
+   ~605 MB weights, `scripts/import_image_library.py` only). `LibrarySession` copies a hit into `images/`, files every purchase with its
    prompt whatever the setting, disables itself on error. No reuse (`skip_lookup`) with the setting
    off or Redo's "Generate new images"; a moved-aside picture is never offered again
    (`image_library_rejected.json`). `python -m lyricvideo.image_library stats`.
@@ -180,10 +181,11 @@ the flagged backlog (below). Specs/plans live in `docs/superpowers/`. History: `
      its top margin, never past `Settings.chord_legend_size`; panel opacity `chord_diagram_panel_alpha` (235); "Nfr"
      sits left of the low-E string. `Settings.show_chord_legend` toggles it.
    - Count-in: `Settings.countdown_beats` (4; 0 off) beats of `60/bpm` (120 if none), AT LEAST `countdown_seconds` (4 s:
-     `countdown_beat_count`, 4-16 beats) over the song's FIRST FRAME (scene at 0 on a real image,
-     `_first_available_image_key()`; chord bar/chart at the first non-N chord), `render.draw_countdown()`. `make_frame(T)` runs on the countdown-extended timeline (`song_t = T - countdown`).
-   - Like/Subscribe (`render.draw_like_subscribe`, `like_subscribe_state`): a cursor clicks Subscribe, bell
-     rings; in the count-in and the last `like_subscribe_lead_seconds` (10).
+     `countdown_beat_count`, 4-16 beats) over the song's FIRST FRAME (scene at 0, real image,
+     `_first_available_image_key()`; chord bar/chart at the first non-N chord), `render.draw_countdown()`;
+     `make_frame(T)`: song_t = T - countdown.
+   - Like/Subscribe (`render.draw_like_subscribe`, `like_subscribe_state`): a cursor clicks Subscribe, bell rings;
+     count-in and last `like_subscribe_lead_seconds` (10).
    - Lyrics wrap at commas, else by word (`_split_line_into_rows`), never shrunk (`_rows_and_block_height`).
      `_in_a_line()` (`_plausible_sung_intervals()`): past a line's plausible end the next shows as an unsung preview
      (blank after the last), only `Settings.lyric_preview_lead_seconds` (3.0) ahead; `scroll_progress` uses
@@ -191,7 +193,9 @@ the flagged backlog (below). Specs/plans live in `docs/superpowers/`. History: `
    - `layout.build_image_timeline()`: one segment per sung line; in gaps one per instrumental chord, short ones merged
      forward to `Settings.image_min_hold_seconds` (2.0), boundaries always real chord onsets; a too-short gap holds
      the prior image; Ken Burns paces to the block.
-   - Lane labels shrink to 18 pt (`_lane_label_font`) else drop (`_lane_label_visible`). No title/artist in frame.
+   - Lane labels shrink to 18 pt (`_lane_label_font`) else drop (`_lane_label_visible`). No title/artist.
+   - Chord names over the words (spec 12-13, `layout.lyric_chord_marks`, `Settings.show_lyric_chords`): a change
+     on the word within 0.35 s, else partway along the held word.
    - **Melody tab** (`melody_tab.py`/`tab_strip.py`, spec 12-13, `Settings.show_melody_tab`): strip 0.815h-bottom,
      chord bar 0.575-0.80h, lyrics/count-in/notes at 0.42h (`tab_strip=`). Sung melody (Basic Pitch; per line, only
      notes pYIN agrees on, lines >=85%); gaps >=4 s: lead (`htdemucs_6s`, `lead_section_passes`). Cached in
@@ -248,15 +252,13 @@ NOT `images_backup_*` (auto-reused). `backup_song_outputs()` first copies the vi
 
 ## GUI lists, panels and Settings
 
-- **Song lists** (Redo / Upload / Pending / EASY CHORD / Flagged): each is ONE `ttk.Treeview` (`gui._SongListView`,
-  dark via `_song_list_font`; Windows uses 'clam') in a section starting CLOSED
-  (never nest a `CTkScrollableFrame`). One Watch / ✕ Remove pair per
-  list acts on the highlighted row (double-click Watches); Remove hides it (`_drop_list_row`, no rescan), files
-  untouched. Filled on first expand by one non-daemon scanner thread (`_refresh_song_list` -> `_start_list_load`;
-  `_poll_list_results` applies on Tk; a generation counter drops stale results); `invalidate()` on an open section
-  rescans in the background; `_refresh_retry_upload_options` invalidates all lists;
-  Batch's `"batch_item_done"` refreshes them live. Pending and EASY CHORD are checklists (☑ column: click or Space;
-  all start ticked; ticks survive refreshes).
+- **Song lists** (Redo / Upload / Pending / EASY CHORD / Flagged): each ONE `ttk.Treeview` (`gui._SongListView`,
+  dark via `_song_list_font`; Windows 'clam') in a section starting CLOSED (never nest a `CTkScrollableFrame`).
+  One Watch / ✕ Remove pair per list acts on the highlighted row (double-click Watches); Remove hides it
+  (`_drop_list_row`, no rescan; files untouched). Filled on first expand by one non-daemon scanner thread (`_start_list_load`;
+  `_poll_list_results` on Tk; a generation counter drops stale results); `invalidate()` rescans an open section;
+  `_refresh_retry_upload_options` invalidates all; Batch's `"batch_item_done"` refreshes live. Pending and EASY
+  CHORD are checklists (☑: click or Space; all start ticked; ticks survive refreshes).
 - **Scans** (`pipeline.list_*`) parse each `lyrics_timed.json` once per file version (folder + (inode, mtime_ns, size)
   of it and `owner_verified.json`); sync verdict cached in `timing_gate.check_saved_song`. Lock-guarded, off-Tk safe,
   never write; an unreadable song is skipped (one warning) and counts as held.
@@ -266,9 +268,9 @@ NOT `images_backup_*` (auto-reused). `backup_song_outputs()` first copies the vi
   Play MP3), Whisper Text, Edit Lyrics (`lyrics_owner.txt`, reused by Redo), Redo, Render Anyway, Mark Verified, Upload
   Anyway, Remove, Set Key (plain text). A `<song>/easychords` row gets only Watch/Remove and Rebuild EASY
   version (`_on_rebuild_easy_flagged`); the other handlers refuse it (`_refuse_easy_variant`).
-- **YouTube Comments** / **Pending Engagement Comments**: collapsible and lazy, each one list + one editor
-  (`_DraftQueueView`); each reply names its video too (`PendingReply.video_title`); edits are kept per draft
-  id across refreshes, Approve posts the edited text, the header shows "N waiting".
+- **YouTube Comments** / **Pending Engagement Comments**: collapsible, lazy, one list + one editor
+  (`_DraftQueueView`); each reply names its video (`PendingReply.video_title`); edits kept per draft id across
+  refreshes, Approve posts the edited text, header "N waiting".
 - **Settings popup** (`_open_settings_window`): built once, then hidden/shown (`_grab_settings_dialog` retries grab_set:
   X11 needs it mapped); its confirms are parented to it (`_ask_over`, `SettingsPanel._confirm`). Closing unsaved asks
   like Discard and reverts `self.settings` to the on-disk baseline. Its preview (`settings_preview.py`) is debounced. A moved timing pass mark refreshes the lists once, on close

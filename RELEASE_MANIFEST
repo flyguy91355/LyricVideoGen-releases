@@ -17,6 +17,7 @@ docs/superpowers/plans/2026-09-17-youtube-channel-organization.md
 docs/superpowers/plans/2026-09-25-shared-image-library.md
 docs/superpowers/plans/2026-09-27-whisper-hotwords-anchoring.md
 docs/superpowers/plans/2026-12-12-gear-links.md
+docs/superpowers/plans/2026-12-13-chords-over-lyrics.md
 docs/superpowers/plans/2026-12-13-melody-tab.md
 docs/superpowers/specs/2026-09-06-tab-pdf-video-generator-design.md
 docs/superpowers/specs/2026-09-08-update-available-design.md
@@ -32,6 +33,7 @@ docs/superpowers/specs/2026-09-23-capo-easy-chord-videos-design.md
 docs/superpowers/specs/2026-09-25-shared-image-library-design.md
 docs/superpowers/specs/2026-09-27-whisper-hotwords-anchoring-design.md
 docs/superpowers/specs/2026-12-12-gear-links-design.md
+docs/superpowers/specs/2026-12-13-chords-over-lyrics-design.md
 docs/superpowers/specs/2026-12-13-melody-tab-design.md
 lyricvideo/__init__.py
 lyricvideo/ai_generated.py
@@ -190,6 +192,7 @@ tests/test_lrclib_local.py
 tests/test_lyric_accuracy.py
 tests/test_lyric_arbiter.py
 tests/test_lyric_audio_match.py
+tests/test_lyric_chords.py
 tests/test_lyric_reconcile.py
 tests/test_lyrics_fix_wave2.py
 tests/test_melody_tab.py

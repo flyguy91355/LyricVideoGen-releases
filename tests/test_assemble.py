@@ -1376,3 +1376,59 @@ def test_an_easy_versions_strip_counts_frets_from_the_capo(tmp_path, monkeypatch
     seen, _frame = _render_one_frame(tmp_path, monkeypatch, test_font_path, 0.3, melody_tab=tab, capo=2)
 
     assert seen["strip"][0][0] == tab_notes(tab, capo=2)
+
+
+def _scene_spy(monkeypatch):
+    from lyricvideo import assemble as assemble_module
+
+    seen = []
+    real = assemble_module.draw_scene
+
+    def spy(scene, background, font_path, **kwargs):
+        seen.append((scene, kwargs.get("lyric_chords"), kwargs.get("lyric_chord_color")))
+        return real(scene, background, font_path, **kwargs)
+
+    monkeypatch.setattr(assemble_module, "draw_scene", spy)
+    return seen
+
+
+def _render_lyric_frame(tmp_path, monkeypatch, test_font_path, chord_track, **kwargs):
+    calls = {}
+    FakeAudioClip, FakeVideoClip = _fake_clips(calls)
+    monkeypatch.setattr("lyricvideo.assemble.AudioFileClip", lambda path: FakeAudioClip())
+    monkeypatch.setattr("lyricvideo.assemble.VideoClip", FakeVideoClip)
+    seen = _scene_spy(monkeypatch)
+    from lyricvideo.assemble import assemble_video
+    lines = [LyricLine(words=[Word(word="hi", start_time=0.0, end_time=0.5), Word(word="there", start_time=0.5,
+                                                                                    end_time=1.0)],
+                       start_time=0.0, end_time=1.0)]
+    assemble_video(lines, chord_track, tmp_path, tmp_path / "audio.wav", tmp_path / "final.mp4",
+                   font_path=test_font_path, countdown_beats=0, **kwargs)
+    calls["make_frame"](0.2)
+    return seen
+
+
+def test_lyric_chords_reach_the_scene_and_the_drawing(tmp_path, monkeypatch, test_font_path):
+    """An EASY CHORDS version's saved chords are already its capo shapes: whatever track is given is what is printed."""
+    shapes = ChordTrack(events=[ChordEvent(0.0, 0.5, "Am"), ChordEvent(0.5, 6.0, "Em")])
+
+    seen = _render_lyric_frame(tmp_path, monkeypatch, test_font_path, shapes, show_lyric_chords=True,
+                               lyric_chord_color=(1, 2, 3))
+
+    scene, on, colour = seen[-1]
+    assert on is True and colour == (1, 2, 3)
+    assert [m.label for m in scene.lines[0].chords] == ["Am", "Em"]
+
+
+def test_lyric_chords_are_off_unless_asked(tmp_path, monkeypatch, test_font_path):
+    seen = _render_lyric_frame(tmp_path, monkeypatch, test_font_path, ChordTrack(events=[ChordEvent(0.0, 6.0, "G")]))
+
+    scene, on, _colour = seen[-1]
+    assert not on and scene.lines[0].chords == []
+
+
+def test_a_song_with_no_chords_gets_no_chord_row(tmp_path, monkeypatch, test_font_path):
+    seen = _render_lyric_frame(tmp_path, monkeypatch, test_font_path, ChordTrack(events=[ChordEvent(0.0, 6.0, "N")]),
+                               show_lyric_chords=True)
+
+    assert seen[-1][1] is False

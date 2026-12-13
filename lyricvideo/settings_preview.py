@@ -9,7 +9,7 @@ import customtkinter as ctk
 from PIL import Image
 
 from .chord_diagram import draw_chord_legend
-from .layout import Scene, SceneLine, SceneWord
+from .layout import ChordMark, Scene, SceneLine, SceneWord
 from .models import ChordEvent, ChordTrack, current_chord_at
 from .pipeline import ordered_unique_chords, resolve_font
 from .melody_tab import Section
@@ -25,6 +25,7 @@ _PREVIEW_SCENE = Scene(
             words=[SceneWord(text="Sample", word_active=True), SceneWord(text="lyric", word_active=False)],
             is_current=True,
             distance_from_current=0,
+            chords=[ChordMark(0, 0.0, "G"), ChordMark(1, 0.0, "D")],    # drawn only with the chord-names box on
         ),
     ],
     image_key="settings-preview",
@@ -56,7 +57,8 @@ def render_preview_frame(settings: Settings, preview_size: tuple[int, int] = PRE
     frame = draw_scene(
         _PREVIEW_SCENE, background, font_path,
         font_size=render_kwargs["lyric_size"], text_color=render_kwargs["text_color"], frame_size=frame_size,
-        tab_strip=tab_strip,
+        tab_strip=tab_strip, lyric_chords=render_kwargs["show_lyric_chords"],
+        lyric_chord_color=render_kwargs["lyric_chord_color"],
     )
     frame = draw_chord_bar(
         frame, _PREVIEW_CHORD_TRACK, _PREVIEW_TIME, font_path,
