@@ -198,8 +198,8 @@ the flagged backlog (below). Specs/plans live in `docs/superpowers/`. History: `
      on the word within 0.35 s, else partway along the held word.
    - **Melody tab** (`melody_tab.py`/`tab_strip.py`, spec 12-13, `Settings.show_melody_tab`): strip 0.815h-bottom,
      chord bar 0.575-0.80h, lyrics/count-in/notes at 0.42h (`tab_strip=`). Sung melody (Basic Pitch; per line, only
-     notes pYIN agrees on, lines >=85%); gaps >=4 s: lead (`htdemucs_6s`, `lead_section_passes`). Cached in
-     `melody_tab.json` (EASY: its song's; capo frets). Failure: no strip. Tests never find real notes (conftest).
+     notes pYIN agrees on; a line: >=85% <1.5 st off: slides pass); gaps >=4 s: lead (`htdemucs_6s`,
+     `lead_section_passes`). Cached: `melody_tab.json` (EASY: its song's, capo frets). Fail: no strip.
    - Support note (`draw_support_note`): `support_overlay_text` (blank = off) + `_subtext`, under the count-in
      box till lyrics show (<=15 s), centered after the last (`lyric_screen_window`); a gap <5 s: corner label
      (`draw_support_overlay`), last `support_overlay_lead_seconds`. `support_description_text`: description
@@ -416,4 +416,4 @@ read-modify-write under a lock, and a corrupt `cleared_songs.json`/`redone_songs
 
 `tests/conftest.py` gives each test a throwaway HOME/USERPROFILE, set before any import (not XDG_CACHE_HOME):
 never the real `~/.playalongvideoproduction`. Real-window tests create their root with `_new_ctk_root(ctk)`.
-Tests write only under `tmp_path`.
+Tests write only under `tmp_path`; never find real notes.

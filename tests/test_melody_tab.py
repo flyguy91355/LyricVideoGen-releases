@@ -248,6 +248,41 @@ def test_a_line_the_second_opinion_disputes_is_left_out_and_the_others_shown(tmp
     assert not any(3.0 <= n.start < 4.5 for n in shown)
 
 
+def _pitch_heard_off_by(notes, offsets):
+    """A second opinion that hears each note `offsets.get(index, 0)` semitones off what Basic Pitch heard."""
+    times = np.arange(0.0, 30.0, 0.01)
+    f0 = np.full(times.shape, np.nan)
+    for i, n in enumerate(notes):
+        f0[(times >= n.start) & (times < n.end)] = n.midi + offsets.get(i, 0.0)
+    return lambda wav: (times, f0)
+
+
+def test_a_line_whose_only_misses_are_slides_is_still_shown(tmp_path):
+    """Wonderful Tonight (12-13): "It's time to go home now", Clapton alone, was hidden because the singer slid into two
+    notes (the second opinion 0.6 of a semitone off). A slide is the same voice, not a second melody: the line is shown,
+    with only the notes both methods agree on."""
+    lines, sung = _three_sung_lines()
+    fakes = _Fakes(sung, pitch=_pitch_heard_off_by(sung, {9: 0.6, 13: -0.7}))
+
+    tab = fakes.build(lines, tmp_path / "vocals.wav", tmp_path / "song.mp3", tmp_path)
+
+    shown = [(n.start, n.midi) for n in tab.notes if n.part == "melody"]
+    assert len(shown) == 22
+    assert (sung[9].start, sung[9].midi) not in shown and (sung[13].start, sung[13].midi) not in shown
+
+
+def test_a_line_with_big_misses_is_still_left_out(tmp_path):
+    """Two of eight notes heard two semitones apart: another voice, not a slide -- the line stays out."""
+    lines, sung = _three_sung_lines()
+    fakes = _Fakes(sung, pitch=_pitch_heard_off_by(sung, {9: 2.0, 13: -2.0}))
+
+    tab = fakes.build(lines, tmp_path / "vocals.wav", tmp_path / "song.mp3", tmp_path)
+
+    shown = [n for n in tab.notes if n.part == "melody"]
+    assert len(shown) == 16
+    assert not any(3.0 <= n.start < 4.5 for n in shown)
+
+
 def test_a_note_the_second_opinion_hears_differently_or_not_at_all_is_left_out(tmp_path):
     """In a line that passes, only the notes both methods agree on are shown."""
     lines, sung = _three_sung_lines()

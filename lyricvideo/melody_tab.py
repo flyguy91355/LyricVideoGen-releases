@@ -30,6 +30,8 @@ MELODY_AGREEMENT_MIN = 0.85
 MELODY_MIN_JUDGED = 10
 MIN_VOICED_FRAMES = 3
 MIN_LINE_JUDGED = 3          # a lyric line is judged on at least this many notes
+BIG_MISS_SEMITONES = 1.5     # the two methods this far apart heard different voices (harmony, octave); nearer is
+                             # one singer sliding into a note (Wonderful Tonight's verses, 12-13)
 
 # The lead check, measured 2026-12-13 on 18 real breaks (spec, "Lead check"): 6 of 9 guitar solos shown, none of 9
 # harmonica/sax/piano breaks. All must hold.
@@ -125,22 +127,24 @@ def fix_octave_jumps(notes: list[Note]) -> list[Note]:
     return fixed
 
 
-def melody_verdicts(notes: list[Note], times, midi_f0) -> list[bool | None]:
-    """Per note: does the second opinion hear the same note (True/False), or None when it can't judge (fewer than
+def _heard_pitches(notes: list[Note], times, midi_f0) -> list[float | None]:
+    """Per note: the second opinion's median pitch over it (MIDI), or None when it can't judge (fewer than
     MIN_VOICED_FRAMES voiced frames). `times`/`midi_f0` are its frame times and pitches in MIDI (NaN: nothing voiced)."""
     import numpy as np
 
     times = np.asarray(times, dtype=float)
     midi_f0 = np.asarray(midi_f0, dtype=float)
     voiced = ~np.isnan(midi_f0)
-    verdicts: list[bool | None] = []
+    heard: list[float | None] = []
     for n in notes:
         sel = (times >= n.start) & (times < n.end) & voiced
-        if int(sel.sum()) < MIN_VOICED_FRAMES:
-            verdicts.append(None)
-        else:
-            verdicts.append(int(round(float(np.median(midi_f0[sel])))) == n.midi)
-    return verdicts
+        heard.append(float(np.median(midi_f0[sel])) if int(sel.sum()) >= MIN_VOICED_FRAMES else None)
+    return heard
+
+
+def melody_verdicts(notes: list[Note], times, midi_f0) -> list[bool | None]:
+    """Per note: does the second opinion hear the same note (True/False), or None when it can't judge."""
+    return [None if h is None else int(round(h)) == n.midi for n, h in zip(notes, _heard_pitches(notes, times, midi_f0))]
 
 
 def melody_agreement(notes: list[Note], times, midi_f0) -> tuple[float, int]:
@@ -151,22 +155,24 @@ def melody_agreement(notes: list[Note], times, midi_f0) -> tuple[float, int]:
 
 def checked_melody(notes: list[Note], lines, times, midi_f0) -> list[Note]:
     """The melody notes to show. Line by line: a lyric line is shown only when the second opinion agrees on at least
-    MELODY_AGREEMENT_MIN of at least MIN_LINE_JUDGED judged notes in it, and then only the notes it agrees on. Backing
-    singers on some lines put two melodies in the voice track and the two methods follow different ones (Wonderful
-    Tonight's refrains, 12-13): those lines are left out, the rest of the song still shown. Fewer than MELODY_MIN_JUDGED
-    notes in all: none."""
+    MELODY_AGREEMENT_MIN of at least MIN_LINE_JUDGED judged notes in it are within BIG_MISS_SEMITONES of what the second
+    opinion hears, and then only the notes it hears as the same note. Backing singers on some lines put two melodies in
+    the voice track and the two methods follow different ones (Wonderful Tonight's refrains, 12-13): those lines are
+    left out, the rest of the song still shown. A slide into a note (under BIG_MISS_SEMITONES apart) is the same voice:
+    that note is left out, never its line. Fewer than MELODY_MIN_JUDGED notes in all: none."""
     windows = [(line.start_time - SUNG_LEAD_IN, line.end_time + SUNG_TAIL) for line in lines
                if line.words and line.start_time is not None and line.end_time is not None]
-    by_line: dict[int, list[tuple[Note, bool | None]]] = {}
-    for n, verdict in zip(notes, melody_verdicts(notes, times, midi_f0)):
+    by_line: dict[int, list[tuple[Note, float | None]]] = {}
+    for n, heard in zip(notes, _heard_pitches(notes, times, midi_f0)):
         i = next((k for k, (a, b) in enumerate(windows) if a <= n.start < b), None)
         if i is not None:
-            by_line.setdefault(i, []).append((n, verdict))
+            by_line.setdefault(i, []).append((n, heard))
     shown: list[Note] = []
     for i in sorted(by_line):
-        judged = [v for _, v in by_line[i] if v is not None]
-        if len(judged) >= MIN_LINE_JUDGED and sum(judged) / len(judged) >= MELODY_AGREEMENT_MIN:
-            shown += [n for n, v in by_line[i] if v]
+        judged = [(n, h) for n, h in by_line[i] if h is not None]
+        same_voice = [(n, h) for n, h in judged if abs(h - n.midi) < BIG_MISS_SEMITONES]
+        if len(judged) >= MIN_LINE_JUDGED and len(same_voice) / len(judged) >= MELODY_AGREEMENT_MIN:
+            shown += [n for n, h in same_voice if int(round(h)) == n.midi]
     return shown if len(shown) >= MELODY_MIN_JUDGED else []
 
 
@@ -269,7 +275,7 @@ def place_on_neck(midis: list[int], capo: int = 0) -> list[tuple[int, int]]:
 # ---- a song's tab: found once, kept in the song folder ----
 
 MELODY_TAB_FILE = "melody_tab.json"
-MELODY_TAB_VERSION = 2
+MELODY_TAB_VERSION = 3   # 3: a slide no longer hides its line (12-13)
 VOCAL_HZ = (80.0, 1000.0)
 GUITAR_HZ = (150.0, 1400.0)        # a lead guitar lives above the low rhythm strings
 
