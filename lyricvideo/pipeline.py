@@ -47,6 +47,7 @@ from .chord_theory import (  # noqa: F401 -- ordered_unique_chords re-exported: 
 )
 from .cleared_log import record_cleared, record_removed
 from .redo_log import note_redo_finished, note_redo_started
+from .melody_tab import melody_tab_for_render
 from .models import ChordTrack, LyricLine, Song, Word, display_slug, line_hash, load_song, save_song
 from .separate import separate_vocals, stems_look_complete
 from .precision import blend, choose_alignment, match_words
@@ -1587,6 +1588,8 @@ def run_pipeline(
     # The font: the caller's (the CLI's --font) first, else the owner's Settings choice (resolved at render time by
     # resolve_font, which falls back to the default font when the chosen file is gone). render_kwargs may carry it too.
     kwargs_font = assemble_kwargs.pop("font_path", None)        # always popped: it is passed to assemble_video once, below
+    # Read before an EASY CHORD version drops its settings (below): its video gets the strip like its song's.
+    show_melody_tab = getattr(settings, "show_melody_tab", True)
     chosen_font = font_path or kwargs_font or getattr(settings, "font_path", None)
     if easy_variant:
         # Its render settings are unpacked above; nothing else from Settings applies to an EASY CHORD version -- its
@@ -1928,12 +1931,19 @@ def run_pipeline(
         capo_marker = load_easy_chord_capo_marker(work_dir) if capo is not None else None
         if not easy_variant:        # an EASY CHORD version's pictures are carried over by build_capo_variant itself
             _carry_respelled_chord_pictures(images_dir, song)
+        # The melody tab strip (owner, 2026-12-13): the song's checked notes, found once and kept in its folder; None
+        # (with a warning) when they can't be had -- the video is made either way.
+        melody_tab = None
+        if show_melody_tab:
+            print("Finding the melody notes for the tab strip...")
+            melody_tab = melody_tab_for_render(work_dir, song.lines, Path(audio_path).name)
         assemble_video(
             song.lines, song.chord_track, images_dir, audio_path, final_path,
             resolve_font(chosen_font),
             chord_legend_labels=ordered_unique_chords(song.chord_track),
             capo=capo,
             key_label=capo_marker["original_key"] if capo_marker else None,
+            melody_tab=melody_tab,
             **assemble_kwargs,
         )
         (work_dir / HELD_MARKER).unlink(missing_ok=True)        # the video exists now (Render Anyway, or a Redo that passes)

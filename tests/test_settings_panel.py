@@ -30,6 +30,7 @@ def _raw_defaults() -> dict:
         "include_seventh_chords": False,
         "min_chord_seconds": 0.5,
         "show_chord_legend": True,
+        "show_melody_tab": True,
         "chord_legend_size": 100.0,
         "chord_diagram_panel_alpha": 235.0,
         "generate_easy_chord_versions": False,
@@ -321,3 +322,11 @@ def _new_ctk_root(ctk):
         except Exception:
             if attempt == 2:
                 raise
+
+
+def test_the_melody_tab_box_shows_and_changes_the_setting(panel_factory):
+    panel = panel_factory(Settings(show_melody_tab=False))
+
+    assert panel.vars["show_melody_tab"].get() is False
+    panel.vars["show_melody_tab"].set(True)
+    assert panel.collect().show_melody_tab is True

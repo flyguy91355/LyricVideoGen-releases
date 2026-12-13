@@ -896,7 +896,8 @@ def test_run_pipeline_no_settings_argument_uses_all_defaults(tmp_path, monkeypat
     exceptions -- neither is derived from Settings (chord_legend_labels comes from
     the song's own chord_track; capo is run_pipeline's own direct argument, added
     2026-09-23 for the EASY CHORD capo-conversion feature), so both are always
-    passed regardless of whether settings is None."""
+    passed regardless of whether settings is None. So is melody_tab (the song's own notes, 2026-12-13; None here: tests
+    never find real notes)."""
     _patch_common(monkeypatch, tmp_path)
     captured = {}
 
@@ -914,7 +915,9 @@ def test_run_pipeline_no_settings_argument_uses_all_defaults(tmp_path, monkeypat
     run_pipeline(Path("audio.mp3"), work_dir)
 
     assert captured["detect_chords_kwargs"] == {}
-    assert captured["assemble_video_kwargs"] == {"chord_legend_labels": ["C"], "capo": None, "key_label": None}
+    assert captured["assemble_video_kwargs"] == {
+        "chord_legend_labels": ["C"], "capo": None, "key_label": None, "melody_tab": None,
+    }
 
 
 def test_run_pipeline_settings_reach_detect_chords(tmp_path, monkeypatch):
@@ -2389,3 +2392,56 @@ def test_a_song_already_on_youtube_is_left_alone_even_without_a_key_decision(tmp
 
     assert list_pending_uploads(work_root) == []
     assert list_flagged_songs(work_root, include_uploaded=True) == []
+
+
+def _spy_on_the_melody_tab(monkeypatch):
+    asked, given = [], []
+    tab = object()
+
+    def melody_tab_for_render(work_dir, lines, audio_name):
+        asked.append((Path(work_dir), audio_name))
+        return tab
+
+    monkeypatch.setattr("lyricvideo.pipeline.melody_tab_for_render", melody_tab_for_render)
+    monkeypatch.setattr("lyricvideo.pipeline.assemble_video", lambda *a, **k: given.append(k.get("melody_tab")))
+    return tab, asked, given
+
+
+def test_the_render_finds_the_melody_tab_and_puts_it_in_the_video(tmp_path, monkeypatch):
+    _patch_common(monkeypatch, tmp_path)
+    work_dir = tmp_path / "work"
+    run_pipeline(Path("audio.mp3"), work_dir)
+    tab, asked, given = _spy_on_the_melody_tab(monkeypatch)
+
+    run_pipeline(Path("audio.mp3"), work_dir, start_stage="render", settings=Settings())
+
+    assert asked == [(work_dir, "audio.mp3")]
+    assert given == [tab]
+
+
+def test_the_render_leaves_the_melody_tab_out_when_it_is_turned_off(tmp_path, monkeypatch):
+    _patch_common(monkeypatch, tmp_path)
+    work_dir = tmp_path / "work"
+    run_pipeline(Path("audio.mp3"), work_dir)
+    _tab, asked, given = _spy_on_the_melody_tab(monkeypatch)
+
+    run_pipeline(Path("audio.mp3"), work_dir, start_stage="render", settings=Settings(show_melody_tab=False))
+
+    assert asked == [] and given == [None]
+
+
+def test_an_easy_version_gets_the_melody_tab_when_it_is_on(tmp_path, monkeypatch):
+    _patch_common(monkeypatch, tmp_path)
+    easy_dir = tmp_path / "work" / "some-song" / "easychords"
+    easy_dir.mkdir(parents=True)
+    (easy_dir / "song_info.json").write_text(
+        json.dumps({"title": "Some Song", "artist": "a", "duration": 10.0, "alt_titles": []}), encoding="utf-8",
+    )
+    save_song(Song(title="Some Song", audio_path="a.mp3",
+                   chord_track=ChordTrack(events=[ChordEvent(0.0, 10.0, "C")], key="C major")),
+              easy_dir / "lyrics_timed.json")
+    tab, asked, given = _spy_on_the_melody_tab(monkeypatch)
+
+    run_pipeline(Path("audio.mp3"), easy_dir, start_stage="render", settings=Settings(), capo=2)
+
+    assert asked == [(easy_dir, "audio.mp3")] and given == [tab]

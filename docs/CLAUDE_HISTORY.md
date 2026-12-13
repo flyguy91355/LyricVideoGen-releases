@@ -5453,3 +5453,18 @@ DLLs on PATH (torchcodec) -- an environment requirement, not a code one.
   YouTube's 5,000-byte limit is dropped with a warning. A gear problem never fails an upload.
 - Not yet live: waits on the owner's Associates sign-up and tag, then the product list, the end-overlay wording
   ("Tips & gear links (paid) in description.") and `scripts/update_support_description.py` for the live videos.
+
+## Melody tab strip (2026-12-13, v2.0.136; spec docs/superpowers/specs/2026-12-13-melody-tab-design.md)
+
+- Owner asked for a scrolling tab of the notes being played, under the chords. Test clips first (Heart of Gold, Same
+  Old Light, Wonderful Tonight) in a throwaway folder (~/PlayAlongTabTest); he chose the sung melody while words are
+  sung and the lead guitar in gaps of 4 s or more, then "lets do it from now on". Time signature and strumming
+  patterns: his later idea, set aside ("we can look into those later").
+- Lead check measured on 18 real breaks from his songs (9 guitar solos, 9 harmonica/sax/piano/keys): strum share
+  < 0.5, top line >= 0.97 of the notes under it, the guitar stem loudest, >= 6 notes -> 6 of 9 solos shown, 0 of 9
+  others (Black Hole Sun, Cocaine, Money for Nothing stay empty). A note-only test had let Jungleland's sax through.
+- Melody check became line by line after the first whole-song run: Same Old Light 95%, Heart of Gold 86%, Wonderful
+  Tonight 73% (backing singers in harmony on the refrains: two melodies, the two methods followed different ones).
+  Per line (>= 85% of >= 3 judged, agreed notes only): WT 10/25 lines, HoG 16/22, SOL 44/51, no disputed note shown.
+- CLAUDE.md render bullets were tightened (Atomic output, Backgrounds, Lyrics, Overlays, Count-in, Scans, Settings
+  popup, SettingsPanel) to fit the melody tab bullet under the 40,000-byte cap; nothing was dropped.

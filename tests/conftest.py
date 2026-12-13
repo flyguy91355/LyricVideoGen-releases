@@ -162,3 +162,16 @@ def _no_real_picture_checks(monkeypatch):
         "lyricvideo.picture_check._run_claude",
         lambda args, cwd: _json.dumps({"structured_output": {"verdict": "good", "problem": ""}}),
     )
+
+
+@pytest.fixture(autouse=True)
+def _no_real_note_finding(monkeypatch):
+    """No test finds a song's melody-tab notes for real by accident (Basic Pitch, pYIN and Demucs' 6-stem model take
+    minutes): a run_pipeline render in a test gets no tab, as a real run does when its notes can't be had. Tests of the
+    note finding pass their own `build`, or call build_melody_tab with stand-ins."""
+    import lyricvideo.melody_tab as melody_tab
+
+    def refuse(*_a, **_k):
+        raise RuntimeError("tests do not run the real melody-tab note finders")
+
+    monkeypatch.setattr(melody_tab, "build_melody_tab", refuse)

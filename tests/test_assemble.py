@@ -1304,3 +1304,75 @@ def test_lyric_screen_window_follows_the_lyric_display_rules():
     assert lyric_screen_window(timed, 100.0, 3.0) == (7.0, 53.0)      # a 10 s last word counts as 3 s, as on screen
     assert lyric_screen_window(timed + [untimed], 100.0, 3.0)[1] == 100.0   # an untimed last line stays to the end
     assert lyric_screen_window([untimed] + timed, 100.0, 3.0)[0] == 0.0     # an untimed first line shows at once
+
+
+def _tab_spies(monkeypatch):
+    from lyricvideo import assemble as assemble_module
+
+    seen = {"bar": [], "strip": []}
+    real_bar, real_strip = assemble_module.draw_chord_bar, assemble_module.draw_tab_strip
+
+    def bar(frame, chord_track, t, font_path, **kwargs):
+        seen["bar"].append(kwargs.get("tab_strip"))
+        return real_bar(frame, chord_track, t, font_path, **kwargs)
+
+    def strip(frame, notes, sections, t, font_path, **kwargs):
+        seen["strip"].append((list(notes), list(sections), t))
+        return real_strip(frame, notes, sections, t, font_path, **kwargs)
+
+    monkeypatch.setattr(assemble_module, "draw_chord_bar", bar)
+    monkeypatch.setattr(assemble_module, "draw_tab_strip", strip)
+    return assemble_module, seen
+
+
+def _a_melody_tab():
+    from lyricvideo.melody_tab import MelodyTab, Note, Section
+
+    return MelodyTab(sections=[Section(0.0, 1.0, "melody"), Section(1.0, 6.0, "lead")],
+                     notes=[Note(0.2, 0.5, 64, 0.5), Note(0.5, 0.9, 67, 0.5)],
+                     melody_agreement=0.9, lead_shown=0, lead_empty=1)
+
+
+def _render_one_frame(tmp_path, monkeypatch, test_font_path, at, **kwargs):
+    calls = {}
+    FakeAudioClip, FakeVideoClip = _fake_clips(calls)
+    monkeypatch.setattr("lyricvideo.assemble.AudioFileClip", lambda path: FakeAudioClip())
+    monkeypatch.setattr("lyricvideo.assemble.VideoClip", FakeVideoClip)
+    assemble_module, seen = _tab_spies(monkeypatch)
+    lines = [LyricLine(words=[Word(word="hi", start_time=0.0, end_time=1.0)], start_time=0.0, end_time=1.0)]
+    assemble_module.assemble_video(
+        lines, ChordTrack(), tmp_path, tmp_path / "audio.wav", tmp_path / "final.mp4", font_path=test_font_path,
+        countdown_beats=0, **kwargs,
+    )
+    frame = calls["make_frame"](at)
+    return seen, frame
+
+
+def test_frames_with_a_melody_tab_draw_the_strip_and_raise_the_chord_bar(tmp_path, monkeypatch, test_font_path):
+    seen, frame = _render_one_frame(tmp_path, monkeypatch, test_font_path, 0.3, melody_tab=_a_melody_tab())
+
+    assert seen["bar"] == [True]
+    (notes, sections, t), = seen["strip"]
+    assert t == pytest.approx(0.3)
+    assert [n.start for n in notes] == [0.2, 0.5]
+    assert [s.part for s in sections] == ["melody"]          # the empty lead break gets no label
+    assert frame.shape[:2] == (1080, 1920)
+
+
+def test_frames_without_a_melody_tab_are_unchanged(tmp_path, monkeypatch, test_font_path):
+    from lyricvideo.melody_tab import MelodyTab
+
+    for tab in (None, MelodyTab(sections=[], notes=[], melody_agreement=0.2, lead_shown=0, lead_empty=0)):
+        seen, _frame = _render_one_frame(tmp_path, monkeypatch, test_font_path, 0.3, melody_tab=tab)
+
+        assert seen["bar"] == [False]
+        assert seen["strip"] == []
+
+
+def test_an_easy_versions_strip_counts_frets_from_the_capo(tmp_path, monkeypatch, test_font_path):
+    from lyricvideo.melody_tab import tab_notes
+
+    tab = _a_melody_tab()
+    seen, _frame = _render_one_frame(tmp_path, monkeypatch, test_font_path, 0.3, melody_tab=tab, capo=2)
+
+    assert seen["strip"][0][0] == tab_notes(tab, capo=2)

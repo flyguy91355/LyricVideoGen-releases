@@ -12,8 +12,10 @@ from .chord_diagram import draw_chord_legend
 from .layout import Scene, SceneLine, SceneWord
 from .models import ChordEvent, ChordTrack, current_chord_at
 from .pipeline import ordered_unique_chords, resolve_font
+from .melody_tab import Section
 from .render import draw_chord_bar, draw_scene
 from .settings import Settings
+from .tab_strip import TabNote, draw_tab_strip
 
 PREVIEW_FRAME_SIZE = (480, 270)  # 16:9, matches every RESOLUTIONS option's aspect
 
@@ -35,6 +37,10 @@ _PREVIEW_CHORD_TRACK = ChordTrack(
     bpm=120.0,
 )
 _PREVIEW_TIME = 1.0  # inside the first event -- NOW=G, NEXT=D
+# A few sample notes for the melody tab strip, around _PREVIEW_TIME (G-major melody on the high strings).
+_PREVIEW_TAB_SECTIONS = [Section(0.0, 12.0, "melody")]
+_PREVIEW_TAB_NOTES = [TabNote(0.4 + 0.5 * i, 0.8 + 0.5 * i, string, fret, "melody")
+                      for i, (string, fret) in enumerate([(1, 3), (0, 0), (0, 3), (0, 2), (1, 3), (1, 1), (2, 0), (1, 0)])]
 
 
 def render_preview_frame(settings: Settings, preview_size: tuple[int, int] = PREVIEW_FRAME_SIZE) -> Image.Image:
@@ -46,9 +52,11 @@ def render_preview_frame(settings: Settings, preview_size: tuple[int, int] = PRE
     font_path = resolve_font(settings.font_path)       # exactly the font a real render uses; a moved font never raises here
 
     background = Image.new("RGB", frame_size, (30, 30, 40))  # same fallback color assemble.py uses
+    tab_strip = settings.show_melody_tab
     frame = draw_scene(
         _PREVIEW_SCENE, background, font_path,
         font_size=render_kwargs["lyric_size"], text_color=render_kwargs["text_color"], frame_size=frame_size,
+        tab_strip=tab_strip,
     )
     frame = draw_chord_bar(
         frame, _PREVIEW_CHORD_TRACK, _PREVIEW_TIME, font_path,
@@ -57,6 +65,7 @@ def render_preview_frame(settings: Settings, preview_size: tuple[int, int] = PRE
         panel_alpha=render_kwargs["panel_alpha"], chord_now_size=render_kwargs["chord_now_size"],
         chord_next_size=render_kwargs["chord_next_size"], show_chord_timeline=render_kwargs["show_chord_timeline"],
         show_key_bpm=render_kwargs["show_key_bpm"], timeline_window_sec=render_kwargs["timeline_window_sec"],
+        tab_strip=tab_strip,
     )
     current = current_chord_at(_PREVIEW_CHORD_TRACK, _PREVIEW_TIME)
     frame = draw_chord_legend(
@@ -67,6 +76,10 @@ def render_preview_frame(settings: Settings, preview_size: tuple[int, int] = PRE
         dim_text_color=render_kwargs["dim_text_color"], panel_color=render_kwargs["panel_color"],
         panel_alpha=render_kwargs["chord_diagram_panel_alpha"],
     )
+    if tab_strip:
+        frame = draw_tab_strip(frame, _PREVIEW_TAB_NOTES, _PREVIEW_TAB_SECTIONS, _PREVIEW_TIME, font_path,
+                               frame_size=frame_size, accent_color=render_kwargs["accent_color"],
+                               panel_color=render_kwargs["panel_color"])
     if frame.size != preview_size:
         frame = frame.resize(preview_size, Image.LANCZOS)
     return frame

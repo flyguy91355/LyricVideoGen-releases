@@ -42,6 +42,12 @@ LANE_BOX = (
     CHORD_BOX[2] - _CHORD_BAR_PAD, CHORD_BOX[3] - _CHORD_BAR_PAD - int(_inner_h * 0.2),
 )
 KEY_BPM_BADGE_XY = (FRAME_SIZE[0] - _CHORD_BAR_MARGIN, int(FRAME_SIZE[1] * 0.06))
+# With the melody tab strip along the bottom (tab_strip.py; owner, 2026-12-13) the chord bar is a little shorter and
+# higher, and the lyrics, count-in and support note centre on RAISED_CENTER_FRAC instead of the middle.
+TAB_STRIP_TOP_FRAC = 0.815
+_CHORD_BOX_FRAC = (0.665, 0.925)
+_RAISED_CHORD_BOX_FRAC = (0.575, 0.800)
+_RAISED_CENTER_FRAC = 0.42
 
 PANEL_ALPHA_DEFAULT = 150
 BOX_FILL = (30, 41, 59, 235)       # NOW/NEXT/lane box fill (not owner-configurable)
@@ -317,12 +323,13 @@ def draw_scene(
     font_size: int = 48,
     text_color: tuple[int, int, int] = CURRENT_LINE_UNSUNG_COLOR,
     frame_size: tuple[int, int] = FRAME_SIZE,
+    tab_strip: bool = False,
 ) -> Image.Image:
     frame = background.copy()
     draw = ImageDraw.Draw(frame)
     font = load_font(font_path, font_size)
 
-    center_y = frame_size[1] // 2
+    center_y = content_center_y(frame_size, tab_strip)
     ascent, descent = font.getmetrics()
     single_row_height = ascent + descent
     max_width = frame_size[0] * _MAX_LINE_WIDTH_FRAC
@@ -355,13 +362,17 @@ def _display_chord_label(label: str) -> str:
     return "N.C." if label == "N" else label
 
 
-def compute_chord_bar_layout(frame_size: tuple[int, int]) -> dict[str, tuple[int, int, int, int]]:
+def compute_chord_bar_layout(
+    frame_size: tuple[int, int], tab_strip: bool = False,
+) -> dict[str, tuple[int, int, int, int]]:
     """Chord-bar box geometry (chord_box/now_box/next_box/lane_box/badge_xy) for any
     frame_size, landscape-only (this program always renders landscape). At the
-    default FRAME_SIZE this reproduces CHORD_BOX/NOW_BOX/NEXT_BOX/LANE_BOX exactly."""
+    default FRAME_SIZE this reproduces CHORD_BOX/NOW_BOX/NEXT_BOX/LANE_BOX exactly.
+    `tab_strip`: the raised, shorter bar drawn above the melody tab strip."""
     w, h = frame_size
     margin, pad = _CHORD_BAR_MARGIN, _CHORD_BAR_PAD
-    chord_box = (margin, int(h * 0.665), w - margin, int(h * 0.925))
+    top, bottom = _RAISED_CHORD_BOX_FRAC if tab_strip else _CHORD_BOX_FRAC
+    chord_box = (margin, int(h * top), w - margin, int(h * bottom))
     inner_h = chord_box[3] - chord_box[1] - 2 * pad
     now_box = (
         chord_box[0] + pad, chord_box[1] + pad,
@@ -378,6 +389,18 @@ def compute_chord_bar_layout(frame_size: tuple[int, int]) -> dict[str, tuple[int
     badge_xy = (w - margin, int(h * 0.06))
     return {"chord_box": chord_box, "now_box": now_box, "next_box": next_box,
             "lane_box": lane_box, "badge_xy": badge_xy}
+
+
+def chord_bar_layout(frame_size: tuple[int, int], tab_strip: bool = False) -> dict[str, tuple[int, int, int, int]]:
+    """The chord bar's boxes as drawn: the precomputed default at FRAME_SIZE without the strip, else computed."""
+    if frame_size == FRAME_SIZE and not tab_strip:
+        return CHORD_BOX_LAYOUT_DEFAULT
+    return compute_chord_bar_layout(frame_size, tab_strip)
+
+
+def content_center_y(frame_size: tuple[int, int], tab_strip: bool = False) -> int:
+    """Where the lyrics, the count-in box and the support note centre: the middle, or higher above the tab strip."""
+    return int(frame_size[1] * _RAISED_CENTER_FRAC) if tab_strip else frame_size[1] // 2
 
 
 def _lane_label_font(label: str, draw, base_font, font_path: str, available_width: float, min_size: int):
@@ -431,13 +454,14 @@ def draw_chord_bar(
     show_key_bpm: bool = True,
     timeline_window_sec: float = TIMELINE_WINDOW_SECONDS,
     key_label: str | None = None,
+    tab_strip: bool = False,
 ) -> Image.Image:
     """Composites the NOW/NEXT/timeline chord bar and the Key/BPM badge onto
     `frame`, ported from LyricChord's FrameComposer._draw_chords + its header
     badge. Independent of which lyric line/word is on screen -- looked up
     directly from chord_track by playback time t. Returns a new image; `frame`
     is not mutated (matches draw_scene's own copy-on-write style)."""
-    layout = CHORD_BOX_LAYOUT_DEFAULT if frame_size == FRAME_SIZE else compute_chord_bar_layout(frame_size)
+    layout = chord_bar_layout(frame_size, tab_strip)
     chord_box, now_box, next_box, lane_box, badge_xy = (
         layout["chord_box"], layout["now_box"], layout["next_box"], layout["lane_box"], layout["badge_xy"],
     )
@@ -575,6 +599,7 @@ def draw_countdown(
     *,
     frame_size: tuple[int, int] = FRAME_SIZE,
     accent_color: tuple[int, int, int] = ACCENT_COLOR,
+    tab_strip: bool = False,
 ) -> Image.Image:
     """Composites a small rounded countdown-number panel centered on `frame`
     -- same BOX_FILL/rounded-rectangle/accent-color language as the chord
@@ -582,7 +607,8 @@ def draw_countdown(
     visual style bolted onto the video (owner feedback, 2026-09-10: keep it
     modest, not "gaudy"). Returns a new image; `frame` is not mutated
     (matches draw_scene/draw_chord_bar's own copy-on-write style)."""
-    patch = _countdown_patch(seconds_remaining, font_path, frame.size, tuple(frame_size), tuple(accent_color))
+    patch = _countdown_patch(seconds_remaining, font_path, frame.size, tuple(frame_size), tuple(accent_color),
+                             content_center_y(frame_size, tab_strip))
     return composite_patch(frame, patch)
 
 
@@ -593,13 +619,14 @@ def _countdown_patch(
     canvas_size: tuple[int, int],
     frame_size: tuple[int, int],
     accent_color: tuple[int, int, int],
+    cy: int,
 ) -> tuple[Image.Image, tuple[int, int]] | None:
     w, h = frame_size
     overlay = Image.new("RGBA", canvas_size, (0, 0, 0, 0))
     draw = ImageDraw.Draw(overlay)
 
     box_side = int(h * _COUNTDOWN_BOX_SIZE_FRAC)
-    cx, cy = w // 2, h // 2
+    cx = w // 2
     box = (cx - box_side // 2, cy - box_side // 2, cx + box_side // 2, cy + box_side // 2)
     draw.rounded_rectangle(box, radius=int(box_side * 0.18), fill=BOX_FILL, outline=(*accent_color, 255), width=3)
 
@@ -773,6 +800,7 @@ def draw_support_note(
     accent_color: tuple[int, int, int] = ACCENT_COLOR,
     panel_color: tuple[int, int, int] = (11, 18, 32),
     scale: float = 1.0,
+    tab_strip: bool = False,
 ) -> Image.Image:
     """The big support note: `place` "start" = just under the count-in box (shrunk to fit above the chord bar), "end" =
     centered. `text` blank or `alpha` 0 -> `frame` untouched. Copy-on-write like every draw_* here."""
@@ -781,23 +809,25 @@ def draw_support_note(
         return frame
     patch = _support_note_patch(
         text.strip(), subtext.strip(), font_path, frame.size, tuple(frame_size), tuple(accent_color),
-        tuple(panel_color), scale, place, alpha_q,
+        tuple(panel_color), scale, place, alpha_q, tab_strip,
     )
     return composite_patch(frame, patch)
 
 
-def _support_note_card(text: str, subtext: str, font_path: str, frame_size: tuple[int, int], scale: float, place: str):
+def _support_note_card(text: str, subtext: str, font_path: str, frame_size: tuple[int, int], scale: float, place: str,
+                       tab_strip: bool = False):
     """(fonts, sizes, card box) for the note: the 1080p sizes scaled to the frame and Settings, then shrunk until
     the card fits -- at the start between the count-in box and the chord bar, at the end above the chord bar."""
     w, h = frame_size
-    chord_top = compute_chord_bar_layout(frame_size)["chord_box"][1]
+    chord_top = compute_chord_bar_layout(frame_size, tab_strip)["chord_box"][1]
+    mid = content_center_y(frame_size, tab_strip)
     k = h / 1080 * scale
     margin = max(2, int(_SUPPORT_NOTE_MARGIN * h / 1080))
-    count_bottom = h // 2 + int(h * _COUNTDOWN_BOX_SIZE_FRAC) // 2
+    count_bottom = mid + int(h * _COUNTDOWN_BOX_SIZE_FRAC) // 2
     if place == "start":
         max_h = chord_top - margin - (count_bottom + margin)
     else:
-        max_h = 2 * (chord_top - margin - h // 2)
+        max_h = 2 * (chord_top - margin - mid)
     max_w = int(w * 0.9)
     fit = 1.0
     for _ in range(40):
@@ -814,7 +844,7 @@ def _support_note_card(text: str, subtext: str, font_path: str, frame_size: tupl
             break
         fit *= min(0.97, max_w / card_w, max_h / card_h)
     left = (w - card_w) // 2
-    top = count_bottom + margin if place == "start" else h // 2 - card_h // 2
+    top = count_bottom + margin if place == "start" else mid - card_h // 2
     return font, sub_font, pad_x, pad_y, gap, box1, box2, (left, top, left + card_w, top + card_h)
 
 
@@ -822,9 +852,10 @@ def _support_note_card(text: str, subtext: str, font_path: str, frame_size: tupl
 def _support_note_patch(
     text: str, subtext: str, font_path: str, canvas_size: tuple[int, int], frame_size: tuple[int, int],
     accent_color: tuple[int, int, int], panel_color: tuple[int, int, int], scale: float, place: str, alpha_q: int,
+    tab_strip: bool = False,
 ) -> tuple[Image.Image, tuple[int, int]] | None:
     font, sub_font, pad_x, pad_y, gap, box1, box2, card = _support_note_card(
-        text, subtext, font_path, frame_size, scale, place,
+        text, subtext, font_path, frame_size, scale, place, tab_strip,
     )
     a = alpha_q / 16
     overlay = Image.new("RGBA", canvas_size, (0, 0, 0, 0))

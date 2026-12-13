@@ -63,5 +63,9 @@ python-dotenv>=1.0
 # this venv: added only open_clip_torch, torchvision, timm, ftfy, regex, wcwidth -- torch/torchaudio/
 # tensorflow untouched. The ~605 MB weights are NOT fetched by a pipeline run; scripts/import_image_library.py does.
 open_clip_torch>=3.0
+# The melody tab strip (melody_tab.py): Spotify's Basic Pitch finds the notes (its ONNX model, on the CPU). Its
+# install (2026-12-13) added only basic-pitch, mido, pretty_midi, resampy, importlib_resources to this venv --
+# TensorFlow/NumPy/scikit-learn untouched (it accepts tensorflow<2.15.1).
+basic-pitch==0.4.0
 pytest>=7.0
 reportlab>=4.0

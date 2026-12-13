@@ -55,6 +55,7 @@ class Settings:
     show_chord_legend: bool = True
     chord_legend_size: int = 100  # percent -- 100 = default box size, scaled/shrunk from there
     chord_diagram_panel_alpha: int = 235  # 0-255 -- near-opaque default, owner-tunable
+    show_melody_tab: bool = True  # the scrolling melody tab strip along the bottom (melody_tab.py; owner, 2026-12-13)
 
     # --- Image pacing (layout.py / assemble.py) ---------------------------
     image_min_hold_seconds: float = 2.0  # instrumental stretch: a background image stays on

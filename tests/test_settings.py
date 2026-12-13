@@ -378,3 +378,12 @@ def test_the_support_note_has_a_second_line_setting_handed_to_the_render():
     settings = Settings(support_overlay_subtext="I earn a small commission on gear bought through them")
     assert settings.render_kwargs()["support_overlay_subtext"] == "I earn a small commission on gear bought through them"
     assert Settings.from_dict(asdict(settings)).support_overlay_subtext == settings.support_overlay_subtext
+
+
+def test_the_melody_tab_is_on_by_default_and_can_be_turned_off(tmp_path):
+    path = tmp_path / "settings.json"
+
+    assert Settings().show_melody_tab is True
+    Settings(show_melody_tab=False).save(path)
+    assert Settings.load(path).show_melody_tab is False
+    assert Settings.from_dict({"show_melody_tab": "yes"}).show_melody_tab is True       # a wrong type -> the default

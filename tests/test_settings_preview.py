@@ -69,3 +69,11 @@ def test_render_preview_frame_shows_the_chord_legend():
     hidden = np.array(render_preview_frame(Settings(show_chord_legend=False)))
 
     assert not np.array_equal(shown, hidden)
+
+
+def test_render_preview_frame_shows_the_melody_tab_strip_only_when_on():
+    on = np.array(render_preview_frame(Settings(show_melody_tab=True)))
+    off = np.array(render_preview_frame(Settings(show_melody_tab=False)))
+
+    bottom = int(on.shape[0] * 0.93)
+    assert not np.array_equal(on[bottom:], off[bottom:])

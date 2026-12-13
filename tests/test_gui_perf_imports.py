@@ -5,7 +5,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-HEAVY = ("torch", "torchaudio", "moviepy", "anthropic", "googleapiclient", "tensorflow", "crema")
+HEAVY = ("torch", "torchaudio", "moviepy", "anthropic", "googleapiclient", "tensorflow", "crema", "basic_pitch", "onnxruntime",
+         "librosa")
 
 
 def test_importing_the_gui_loads_none_of_the_heavy_libraries():

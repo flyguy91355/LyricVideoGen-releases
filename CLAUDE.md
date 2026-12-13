@@ -164,37 +164,38 @@ the flagged backlog (below). Specs/plans live in `docs/superpowers/`. History: `
    `Settings.font_path`, via `pipeline.resolve_font` (a missing file -> `default_font()` with a warning; candidates
    DejaVu/Liberation/Arial Bold/Segoe UI Bold). All text via `render.load_font()` (per-thread cache: never share
    FreeType faces across threads).
-   - **Atomic output**: renders to `<name>.mp4.rendering` (temp audio `.rendering-audio.m4a` beside it, never the
-     CWD), reads the picture length back (`_check_rendered_video`, ffmpeg stream copy), then `os.replace`s. A failed
-     or killed render keeps the previous video, never a cut-short mp4; `.rendering*` leftovers are never listed
-     and are replaced next render. `rendered_stream_seconds(path)` -> (picture s, audio s)
-     via `_frame_count_from_report()` (`frame=`, else `time=` x `fps`: some builds print no `frame=`). libx265 gets
-     `-pix_fmt yuv420p -tag:v hvc1`. `AudioFileClip` is closed in a `finally`.
+   - **Atomic output**: renders to `<name>.mp4.rendering` (temp audio `.rendering-audio.m4a` beside it), checks the
+     picture length (`_check_rendered_video`), then `os.replace`s: a failed render keeps the previous video;
+     `.rendering*` leftovers are never listed. `rendered_stream_seconds(path)` -> (picture s, audio s) via
+     `_frame_count_from_report()` (`frame=`, else `time=` x `fps`). libx265 gets `-pix_fmt yuv420p -tag:v hvc1`.
    - Backgrounds: `_BackgroundCache` (LRU of 4 keyed by the real file, pre-scaled). A missing key shows the nearest
-     existing picture in timeline order (previous first), else any of the song's; an undecodable one warns once and
-     does the same, else the fallback colour. Swaps crossfade over `Settings.image_transition_seconds` (0.25 s, <=40%
+     existing picture in timeline order (previous first), else any of the song's (an undecodable one: same, warned
+     once), else the fallback colour. Swaps crossfade over `Settings.image_transition_seconds` (0.25 s, <=40%
      of either segment), the outgoing one frozen at its own Ken Burns progress.
-   - Overlays (legend, CAPO, Key/BPM, support note, countdown): lru_cached patches composited over their own box
-     (`render.overlay_patch`/`composite_patch`), cleared when a render ends.
+   - Overlays (legend, CAPO, Key/BPM, notes, countdown): lru_cached patches (`render.overlay_patch`/`composite_patch`),
+     cleared when a render ends.
    - Legend: one diagram per unique chord (`pipeline.ordered_unique_chords()`), upper-left, current one highlighted.
      `chord_shapes.py` covers 12 roots x 5 qualities (sharp and flat names) from `tombatossals/chords-db` (MIT), except
      hand-picked Em7 022030. `chord_diagram._legend_layout()` sizes from the chord count: <=2 rows, <=0.35h including
      its top margin, never past `Settings.chord_legend_size`; panel opacity `chord_diagram_panel_alpha` (235); "Nfr"
      sits left of the low-E string. `Settings.show_chord_legend` toggles it.
    - Count-in: `Settings.countdown_beats` (4; 0 off) beats of `60/bpm` (120 if none), AT LEAST `countdown_seconds` (4 s:
-     `countdown_beat_count`, 4-16 beats) over the song's FIRST FRAME
-     (scene at 0 on a real image, `_first_available_image_key()`; chord bar/chart at the first non-N chord) with
-     `render.draw_countdown()`. `make_frame(T)` runs on the countdown-extended timeline (`song_t = T - countdown`).
+     `countdown_beat_count`, 4-16 beats) over the song's FIRST FRAME (scene at 0 on a real image,
+     `_first_available_image_key()`; chord bar/chart at the first non-N chord), `render.draw_countdown()`. `make_frame(T)` runs on the countdown-extended timeline (`song_t = T - countdown`).
    - Like/Subscribe (`render.draw_like_subscribe`, `like_subscribe_state`): a cursor clicks Subscribe, bell
      rings; in the count-in and the last `like_subscribe_lead_seconds` (10).
-   - Lyrics wrap at commas, else by word (`_split_line_into_rows`), never shrunk; spacing uses real block heights
-     (`_rows_and_block_height`). `_in_a_line()` uses `_plausible_sung_intervals()`: past a line's plausible end "current" advances to the next line as an unsung preview,
-     blank after the last; previews show only `Settings.lyric_preview_lead_seconds` (3.0) ahead. `scroll_progress`
-     uses `_plausible_line_end()`; word highlight keys on each word's start.
+   - Lyrics wrap at commas, else by word (`_split_line_into_rows`), never shrunk (`_rows_and_block_height`).
+     `_in_a_line()` (`_plausible_sung_intervals()`): past a line's plausible end the next shows as an unsung preview
+     (blank after the last), only `Settings.lyric_preview_lead_seconds` (3.0) ahead; `scroll_progress` uses
+     `_plausible_line_end()`; word highlight keys on each word's start.
    - `layout.build_image_timeline()`: one segment per sung line; in gaps one per instrumental chord, short ones merged
      forward to `Settings.image_min_hold_seconds` (2.0), boundaries always real chord onsets; a too-short gap holds
      the prior image; Ken Burns paces to the block.
    - Lane labels shrink to 18 pt (`_lane_label_font`) else drop (`_lane_label_visible`). No title/artist in frame.
+   - **Melody tab** (`melody_tab.py`/`tab_strip.py`, spec 12-13, `Settings.show_melody_tab`): strip 0.815h-bottom,
+     chord bar 0.575-0.80h, lyrics/count-in/notes at 0.42h (`tab_strip=`). Sung melody (Basic Pitch; per line, only
+     notes pYIN agrees on, lines >=85%); gaps >=4 s: lead (`htdemucs_6s`, `lead_section_passes`). Cached in
+     `melody_tab.json` (EASY: its song's; capo frets). Failure: no strip. Tests never find real notes (conftest).
    - Support note (`draw_support_note`): `support_overlay_text` (blank = off) + `_subtext`, under the count-in
      box till lyrics show (<=15 s), centered after the last (`lyric_screen_window`); a gap <5 s: corner label
      (`draw_support_overlay`), last `support_overlay_lead_seconds`. `support_description_text`: description
@@ -256,10 +257,9 @@ NOT `images_backup_*` (auto-reused). `backup_song_outputs()` first copies the vi
   rescans in the background; `_refresh_retry_upload_options` invalidates all lists;
   Batch's `"batch_item_done"` refreshes them live. Pending and EASY CHORD are checklists (☑ column: click or Space;
   all start ticked; ticks survive refreshes).
-- **Scans** (`pipeline.list_*`) parse each `lyrics_timed.json` once per file version (keyed by folder + (inode,
-  mtime_ns, size) of it and `owner_verified.json`); the sync verdict is cached in `timing_gate.check_saved_song`
-  (bar applied after). Lock-guarded, safe off the Tk thread, never write. An unreadable song is skipped with one
-  warning and counts as held (fail closed).
+- **Scans** (`pipeline.list_*`) parse each `lyrics_timed.json` once per file version (folder + (inode, mtime_ns, size)
+  of it and `owner_verified.json`); sync verdict cached in `timing_gate.check_saved_song`. Lock-guarded, off-Tk safe,
+  never write; an unreadable song is skipped (one warning) and counts as held.
 - **Flagged for Lyrics Review** (AI songs: **My AI Songs to Review**, `_review_list_of`): each a list with a reason
   column plus ONE detail pane (`_review_panes`, `_show_flagged_details`;
   reason = `pipeline.review_concern`, else `held_before_video.json`'s own) whose buttons enable per song: Watch (else
@@ -270,15 +270,14 @@ NOT `images_backup_*` (auto-reused). `backup_song_outputs()` first copies the vi
   (`_DraftQueueView`); each reply names its video too (`PendingReply.video_title`); edits are kept per draft
   id across refreshes, Approve posts the edited text, the header shows "N waiting".
 - **Settings popup** (`_open_settings_window`): built once, then hidden/shown (`_grab_settings_dialog` retries grab_set:
-  X11 needs it mapped); like the Update dialog; its confirms are parented to it (`_ask_over`, `SettingsPanel._confirm`). Closing with unsaved changes asks like Discard and reverts
-  `self.settings` to the on-disk baseline. Its preview (`settings_preview.py`) is debounced. A moved timing pass mark refreshes the lists once, on close
+  X11 needs it mapped); its confirms are parented to it (`_ask_over`, `SettingsPanel._confirm`). Closing unsaved asks
+  like Discard and reverts `self.settings` to the on-disk baseline. Its preview (`settings_preview.py`) is debounced. A moved timing pass mark refreshes the lists once, on close
   (`_apply_pass_mark_change`). Building a `SettingsPanel` is wrapped in `_suppress_settings_save` (`load_from()` fires
   `on_change` early).
 - **SettingsPanel** (`settings_panel.py`; `~/.playalongvideoproduction/settings.json`): writes disk ONLY via Save
   Settings. A field differing from `self._baseline` gets a ● and a bold+orange label; Save shows an itemized `old → new`
-  confirm, and a failed write (OSError) shows an error and stays unsaved; Discard reloads the baseline. gui's
-  `self.settings` updates live. Each field shows its default
-  (`_default_text`); each slider has a box (`_parse_clamped_float`; unedited text is
+  confirm (a failed write: error, stays unsaved); Discard reloads the baseline. gui's `self.settings` updates live.
+  Each field shows its default (`_default_text`); each slider has a box (`_parse_clamped_float`; unedited text is
   ignored; opacity boxes are percent) driven off a trace on its Tk variable, not `CTkSlider`'s `command`;
   `on_value_change` fires only on a real change. Labels stay short (a long one broke the panel; `_add()`).
   Font row: file name + 'Auto' (clears it). Category shows labels, stores `youtube_category_id`. "Reset to Defaults" repopulates in one on_change. `Settings.save()` is atomic
