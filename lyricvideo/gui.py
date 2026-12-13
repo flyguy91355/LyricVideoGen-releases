@@ -57,6 +57,7 @@ from .pipeline import (
 )
 from .owner_whisper import current_lyric_line_texts, owner_whisper_corrections, save_owner_whisper_line
 from .models import load_song
+from .run_resume import STAGE_WORDS, find_unfinished_runs, finish_run, note_stage, start_run
 from .owner_verified import mark_verified, upload_label
 from .settings import Settings
 from .timing_gate import check_saved_song, hidden_note, use_pass_share_from
@@ -760,6 +761,15 @@ def _not_dismissed(list_name: str, songs: list[str]) -> list[str]:
     (the old Upload list re-read it for every row)."""
     dismissed = load_dismissed(list_name)
     return [s for s in songs if s not in dismissed]
+
+
+def _quit_resume_note(app) -> str:
+    """What picks up again after quitting mid-job, for the close warning (owner, 2026-12-13)."""
+    if getattr(app, "_active_run_dir", None) is not None:
+        return "The song picks up from the same step the next time you open the app."
+    if getattr(app, "_batch_items", None):
+        return "To carry on with the Batch, run Batch on the same folder again and answer Yes (skip done songs)."
+    return "It will not resume from where it left off."
 
 
 def _stage_to_resume(song_dir: Path) -> str:
@@ -1597,6 +1607,8 @@ class LyricVideoGUI:
         self._check_api_keys()
         self._start_update_check()
         self._refresh_youtube_status()
+        self._active_run_dir: Path | None = None
+        self.root.after(2000, self._offer_unfinished_song)             # a song cut off by closing the app
         self.root.after(5 * 60 * 1000, self._schedule_song_check)     # Settings "New AI songs to make per day"
 
     def _build_widgets(self) -> None:
@@ -2715,10 +2727,51 @@ class LyricVideoGUI:
             return True
         return messagebox.askyesno(
             "Quit while running?",
-            f"Still running: {'; '.join(reasons)}. Quitting now stops it partway through -- it will not resume from "
-            "where it left off.\n\nQuit anyway?",
+            f"Still running: {'; '.join(reasons)}. Quitting now stops it partway through. {_quit_resume_note(self)}"
+            "\n\nQuit anyway?",
             **({"parent": parent} if parent is not None else {}),
         )
+
+    def _offer_unfinished_song(self) -> None:
+        """At launch: offers each song cut off by closing the app mid-song (newest first) until one is picked up. No
+        leaves its note, so it is asked about again the next time the app opens."""
+        if getattr(self, "_closing", False) or self._running:
+            return
+        for run in find_unfinished_runs(PROJECT_ROOT / "work"):
+            name = run.display_name()
+            audio = run.usable_audio()
+            if audio is None:
+                finish_run(run.work_dir)
+                messagebox.showwarning(
+                    "Can't pick up an unfinished song",
+                    f'"{name}" was cut off when the app closed, but its audio file is gone:\n{run.audio_path}\n\n'
+                    "It can't be picked up, so it won't be offered again.",
+                )
+                continue
+            if not messagebox.askyesno(
+                "Pick up an unfinished song?",
+                f'"{name}" was cut off when the app closed, while {STAGE_WORDS[run.stage]}.\n\n'
+                "Pick it up from there now?\n\nYes = carry on from that step. No = leave it for now (you'll be asked "
+                "again the next time you open the app).",
+            ):
+                continue
+            if self._running:                             # something started while the question was open
+                return
+            self._running = True
+            self.generate_button.configure(state="disabled")
+            self.redo_button.configure(state="disabled")
+            self.batch_button.configure(state="disabled")
+            self.status_var.set(f"Picking up {name}...")
+            self.progress_bar.set(0.0)
+            self._clear_log()
+            self._last_work_dir = run.work_dir
+            threading.Thread(
+                target=self._run_worker,
+                args=(audio, run.work_dir, run.title, run.resume_stage, run.force_easy_chord, run.fresh_images),
+                daemon=True,
+            ).start()
+            self.root.after(100, self._poll_queue)
+            return
 
     def _shut_down(self) -> None:
         """Makes the window disappear at once, then tears it down (issue #7, "long time ... to x out"). tkinter's
@@ -4650,7 +4703,16 @@ class LyricVideoGUI:
         # global Settings.generate_easy_chord_versions toggle is off, and must never flip that toggle itself
         # -- a copy via replace(), never a mutation of the shared self.settings object.
         settings = replace(self.settings, generate_easy_chord_versions=True) if force_easy_chord else self.settings
+
+        def on_stage(stage: str) -> None:
+            note_stage(work_dir, stage)                   # how far it got, in case the app is closed mid-song
+            self._queue.put(("stage", stage))
+
         try:
+            # Owner, 2026-12-13: a song cut off by closing the app is offered to pick up from its step at the next launch
+            # (_offer_unfinished_song). The note goes when the video is made, held or fails -- nothing was cut off then.
+            start_run(work_dir, audio_path, title, start_stage, force_easy_chord=force_easy_chord, fresh_images=fresh_images)
+            self._active_run_dir = work_dir
             undismiss_song("flagged", work_dir.name)      # a Redo of a song removed from review brings it back
             out_path = run_pipeline(
                 audio_path,
@@ -4658,16 +4720,20 @@ class LyricVideoGUI:
                 title,
                 start_stage=start_stage,
                 settings=settings,
-                progress_callback=lambda stage: self._queue.put(("stage", stage)),
+                progress_callback=on_stage,
                 fresh_images=fresh_images,
             )
+            finish_run(work_dir)
             _maybe_upload_to_youtube(work_dir, self.settings, PROJECT_ROOT / "work")
             self._queue.put(("done", str(out_path)))
         except HeldBeforeVideo as e:
+            finish_run(work_dir)
             self._queue.put(("held", e.concern))
         except Exception as e:
+            finish_run(work_dir)
             self._queue.put(("error", f"{type(e).__name__}: {e}\n{traceback.format_exc()}"))
         finally:
+            self._active_run_dir = None
             sys.stdout, sys.stderr = old_stdout, old_stderr
 
     def _poll_queue(self) -> None:

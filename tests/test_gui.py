@@ -2854,3 +2854,161 @@ def test_a_batch_the_owner_stopped_says_how_many_were_left_and_how_to_pick_up_ag
     assert "Succeeded: 2" in message and "49 songs not started" in message and "skip done songs" in message
     assert statuses[-1] == "Batch stopped"
     assert stop_button.calls[-1] == {"state": "disabled", "text": "Stop after this song"}
+
+
+# --- Pick up a song cut off by closing the app (owner, 2026-12-13: "why cant it? and it should") ----------------------
+
+from lyricvideo.run_resume import RUN_MARKER, find_unfinished_runs, note_stage, start_run  # noqa: E402
+
+
+class _AppClosed(BaseException):
+    """Stands in for the app being closed mid-song: no except clause of the worker runs."""
+
+
+def _resume_song(tmp_path, name="second-gear-sunday"):
+    work_dir = tmp_path / "work" / name
+    work_dir.mkdir(parents=True)
+    audio = tmp_path / "Second Gear Sunday.mp3"
+    audio.write_bytes(b"mp3")
+    return work_dir, audio
+
+
+def test_a_song_being_made_keeps_a_note_of_its_step_until_its_video_is_made(tmp_path, monkeypatch):
+    monkeypatch.setattr("lyricvideo.gui._maybe_upload_to_youtube", lambda work_dir, settings, work_root=None: None)
+    work_dir, audio = _resume_song(tmp_path)
+    seen = []
+
+    def fake_run_pipeline(audio_path, work_dir, title, **kwargs):
+        kwargs["progress_callback"]("align")
+        seen.append(find_unfinished_runs(work_dir.parent))
+        return work_dir / "x.mp4"
+
+    monkeypatch.setattr("lyricvideo.gui.run_pipeline", fake_run_pipeline)
+    stub = _gui_stub(_queue=queue.Queue())
+
+    LyricVideoGUI._run_worker(stub, audio, work_dir, "Second Gear Sunday")
+
+    [[run]] = seen
+    assert (run.audio_path, run.title, run.start_stage, run.stage) == (audio, "Second Gear Sunday", "identify", "align")
+    assert not (work_dir / RUN_MARKER).exists()
+    assert ("stage", "align") in list(stub._queue.queue)            # the progress bar still hears every step
+
+
+def test_closing_the_app_mid_song_leaves_the_note_for_next_time(tmp_path, monkeypatch):
+    work_dir, audio = _resume_song(tmp_path)
+
+    def fake_run_pipeline(audio_path, work_dir, title, **kwargs):
+        kwargs["progress_callback"]("images")
+        raise _AppClosed()
+
+    monkeypatch.setattr("lyricvideo.gui.run_pipeline", fake_run_pipeline)
+    stub = _gui_stub(_queue=queue.Queue())
+
+    with pytest.raises(_AppClosed):
+        LyricVideoGUI._run_worker(stub, audio, work_dir, "Second Gear Sunday", "fetch_lyrics", True, True)
+
+    [run] = find_unfinished_runs(work_dir.parent)
+    assert (run.stage, run.start_stage, run.force_easy_chord, run.fresh_images) == ("images", "fetch_lyrics", True, True)
+
+
+def test_a_song_that_is_held_or_fails_is_not_offered_to_pick_up(tmp_path, monkeypatch):
+    work_dir, audio = _resume_song(tmp_path)
+    for outcome in (_held_error(), RuntimeError("boom")):
+        def fake_run_pipeline(audio_path, work_dir, title, outcome=outcome, **kwargs):
+            kwargs["progress_callback"]("align")
+            raise outcome
+
+        monkeypatch.setattr("lyricvideo.gui.run_pipeline", fake_run_pipeline)
+
+        LyricVideoGUI._run_worker(_gui_stub(_queue=queue.Queue()), audio, work_dir, "X")
+
+        assert not (work_dir / RUN_MARKER).exists()
+
+
+def _offer_stub(tmp_path, monkeypatch, answers):
+    monkeypatch.setattr("lyricvideo.gui.PROJECT_ROOT", tmp_path)
+    asked, started = [], []
+    monkeypatch.setattr("lyricvideo.gui.messagebox.askyesno",
+                        lambda title, message, **kw: asked.append(message) or answers.pop(0))
+
+    class _RecordThread:
+        def __init__(self, target, args=(), daemon=None):
+            started.append((target, args))
+
+        def start(self):
+            pass
+
+    monkeypatch.setattr("lyricvideo.gui.threading.Thread", _RecordThread)
+    button = _RecordingButton()
+    stub = _gui_stub(_running=False, _closing=False, generate_button=button, redo_button=button, batch_button=button,
+                     status_var=SimpleNamespace(set=lambda v: None), progress_bar=SimpleNamespace(set=lambda v: None),
+                     _clear_log=lambda: None, _poll_queue=lambda: None, _run_worker="WORKER")
+    return stub, asked, started
+
+
+def test_the_app_offers_to_pick_up_a_cut_off_song_from_the_step_it_was_on(tmp_path, monkeypatch):
+    work_dir, audio = _resume_song(tmp_path)
+    start_run(work_dir, audio, "Second Gear Sunday", "identify")
+    note_stage(work_dir, "align")
+    stub, asked, started = _offer_stub(tmp_path, monkeypatch, [True])
+
+    LyricVideoGUI._offer_unfinished_song(stub)
+
+    assert '"Second Gear Sunday"' in asked[0] and "timing the words" in asked[0]
+    assert started == [("WORKER", (audio, work_dir, "Second Gear Sunday", "align", False, False))]
+    assert stub._running and stub._last_work_dir == work_dir
+
+
+def test_saying_no_leaves_the_song_for_next_time_and_asks_about_the_next_one(tmp_path, monkeypatch):
+    first, audio = _resume_song(tmp_path, "first")
+    second, _ = _resume_song(tmp_path, "second")
+    start_run(first, audio, "First", "identify", now="2026-12-13T09:00:00")
+    start_run(second, audio, "Second", "fetch_lyrics", now="2026-12-13T08:00:00")
+    stub, asked, started = _offer_stub(tmp_path, monkeypatch, [False, True])
+
+    LyricVideoGUI._offer_unfinished_song(stub)
+
+    assert len(asked) == 2 and '"First"' in asked[0] and '"Second"' in asked[1]
+    assert started == [("WORKER", (audio, second, "Second", "fetch_lyrics", False, False))]
+    assert (first / RUN_MARKER).exists()                          # asked again the next time the app opens
+
+
+def test_a_cut_off_song_whose_audio_is_gone_is_explained_and_forgotten(tmp_path, monkeypatch):
+    work_dir, audio = _resume_song(tmp_path)
+    start_run(work_dir, audio, "Gone Song", "identify")
+    audio.unlink()
+    stub, asked, started = _offer_stub(tmp_path, monkeypatch, [])
+    warned = []
+    monkeypatch.setattr("lyricvideo.gui.messagebox.showwarning", lambda title, message, **kw: warned.append(message))
+
+    LyricVideoGUI._offer_unfinished_song(stub)
+
+    assert asked == [] and started == []
+    assert '"Gone Song"' in warned[0] and not (work_dir / RUN_MARKER).exists()
+
+
+def test_nothing_is_offered_while_something_is_already_running(tmp_path, monkeypatch):
+    work_dir, audio = _resume_song(tmp_path)
+    start_run(work_dir, audio, "X", "identify")
+    stub, asked, started = _offer_stub(tmp_path, monkeypatch, [])
+    stub._running = True
+
+    LyricVideoGUI._offer_unfinished_song(stub)
+
+    assert asked == [] and started == []
+
+
+def test_the_close_warning_says_what_picks_up_again(monkeypatch):
+    shown = []
+    monkeypatch.setattr("lyricvideo.gui.messagebox.askyesno", lambda title, message, **kw: shown.append(message) or False)
+    monkeypatch.setattr("lyricvideo.gui._uploads_busy", lambda: False)
+
+    def warning(**attrs):
+        stub = _gui_stub(_running=True, **attrs)
+        stub._busy_reasons = lambda: LyricVideoGUI._busy_reasons(stub)
+        LyricVideoGUI._confirm_quit_if_busy(stub)
+        return shown[-1]
+
+    assert "picks up from the same step the next time you open the app" in warning(_active_run_dir=Path("work/x"))
+    assert "skip done songs" in warning(_active_run_dir=None, _batch_items=[1])
+    assert "will not resume" in warning(_active_run_dir=None, _batch_items=[])

@@ -80,6 +80,7 @@ lyricvideo/precision.py
 lyricvideo/redo_log.py
 lyricvideo/render.py
 lyricvideo/replace_report.py
+lyricvideo/run_resume.py
 lyricvideo/separate.py
 lyricvideo/settings.py
 lyricvideo/settings_panel.py
@@ -208,6 +209,7 @@ tests/test_render_atomic_output.py
 tests/test_render_overlays.py
 tests/test_replace_report.py
 tests/test_revalidate_hotwords.py
+tests/test_run_resume.py
 tests/test_scan_speed_imports.py
 tests/test_scan_speed_lists.py
 tests/test_scan_speed_review.py

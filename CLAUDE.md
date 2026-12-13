@@ -16,14 +16,13 @@ the flagged backlog (below). Specs/plans live in `docs/superpowers/`. History: `
 - **GUI** (`gui.py`, CustomTkinter; desktop icon or the launcher): pick an audio file -- title/artist/lyrics are
   identified and fetched, chords detected; the title field is an optional override (its live YouTube-title preview
   is not fed into it) -- then Generate. Picking another file clears the identified artist and identifies the
-  new one (an identify-filled title is replaced, a typed one kept). "New
-  Song" resets the form; the work dir is the file name until identify finishes. Left column: form/Generate/Redo/log/progress; right: YouTube status/Connect, "⚙ Settings",
-  comment panels.
+  new one (an identify-filled title is replaced, a typed one kept). "New Song" resets the form; the work dir is the file
+  name until identify finishes. Left: form, Batch, log; right: YouTube, "⚙ Settings", comments.
   - Startup is lazy: `import lyricvideo.gui` loads none of torch, torchaudio, moviepy, anthropic,
     googleapiclient, tensorflow, crema (gui's `_LazyAnthropic`, assemble's `_load_moviepy`).
-  - Quit: X and
-    Relaunch Now ask first (`_confirm_quit_if_busy`) while a Generate/Redo/Batch, any YouTube upload or an Apply
-    Update runs (closing kills it; no resume). `_shut_down` withdraws then destroys the window; `_closing`
+  - Quit: X and Relaunch Now ask first (`_confirm_quit_if_busy`) while a Generate/Redo/Batch, an upload or an Apply
+    Update runs. `_run_worker` keeps `run_in_progress.json` (`run_resume.py`): a song cut off is
+    offered at launch from its step (`_offer_unfinished_song`). `_shut_down` withdraws, then destroys; `_closing`
     stops new scans.
   - Work folders (`batch.work_dir_for`, `holds_other_recording(folder, artist, audio_path=None)`): a folder holding
     this very file's copy (same name+size) is this song; else one whose `song_info.json` artist is known and differs
@@ -270,9 +269,8 @@ NOT `images_backup_*` (auto-reused). `backup_song_outputs()` first copies the vi
 - **YouTube Comments** / **Pending Engagement Comments**: collapsible and lazy, each one list + one editor
   (`_DraftQueueView`); each reply names its video too (`PendingReply.video_title`); edits are kept per draft
   id across refreshes, Approve posts the edited text, the header shows "N waiting".
-- **Settings popup** (`_open_settings_window`): built once, then hidden/shown (`_show_settings_dialog`/
-  `_hide_settings_dialog`; `_grab_settings_dialog` retries grab_set: X11 needs it mapped); like the Update dialog; its confirms are
-  parented to it (`_ask_over`, `SettingsPanel._confirm`). Closing with unsaved changes asks like Discard and reverts
+- **Settings popup** (`_open_settings_window`): built once, then hidden/shown (`_grab_settings_dialog` retries grab_set:
+  X11 needs it mapped); like the Update dialog; its confirms are parented to it (`_ask_over`, `SettingsPanel._confirm`). Closing with unsaved changes asks like Discard and reverts
   `self.settings` to the on-disk baseline. Its preview (`settings_preview.py`) is debounced. A moved timing pass mark refreshes the lists once, on close
   (`_apply_pass_mark_change`). Building a `SettingsPanel` is wrapped in `_suppress_settings_save` (`load_from()` fires
   `on_change` early).
