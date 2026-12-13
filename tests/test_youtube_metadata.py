@@ -571,3 +571,40 @@ def test_classify_instrument_asks_sonnet_strictly_about_a_harmonica():
     assert classify_instrument(SimpleNamespace(messages=_Messages()), "Let It Be", "The Beatles") == ("keys", False)
     assert sent["model"] == "claude-sonnet-5"
     assert "answer yes only when you are sure" in sent["messages"][0]["content"]
+
+
+# --- Replies are in English, with the commenter's language under it (owner, 2026-12-13: "i cant approve anything i
+# cant read") ------------------------------------------------------------------------------------------------------
+
+def test_a_reply_to_a_comment_in_another_language_is_english_with_a_translation_under_it():
+    client = _FakeAnthropicClient(
+        "IS_ERROR_REPORT: NO\nNEEDS_OWNER: NO\nLANGUAGE: Spanish\nREPLY: Thanks so much, glad it helps you learn it!\n"
+        "TRANSLATION: ¡Muchas gracias, me alegra que te ayude a aprenderla!"
+    )
+
+    reply, _is_error, _needs_owner = draft_comment_reply(client, "¡Gracias por el video, me ayuda mucho!", "My Song")
+
+    assert reply == "Thanks so much, glad it helps you learn it!\n\n¡Muchas gracias, me alegra que te ayude a aprenderla!"
+    prompt = client.messages._prompt_text()
+    assert "REPLY: <" in prompt and "in English" in prompt and "TRANSLATION: <" in prompt
+
+
+def test_a_reply_to_an_english_comment_has_no_translation():
+    client = _FakeAnthropicClient(
+        "IS_ERROR_REPORT: NO\nNEEDS_OWNER: NO\nLANGUAGE: English\nREPLY: Glad you liked it!\nTRANSLATION: NONE"
+    )
+
+    reply, _is_error, _needs_owner = draft_comment_reply(client, "great video!", "My Song")
+
+    assert reply == "Glad you liked it!"
+
+
+def test_a_translation_that_only_repeats_the_english_is_left_off():
+    for translation in ("Glad you liked it!", "", "none.", "N/A"):
+        client = _FakeAnthropicClient(
+            f"IS_ERROR_REPORT: NO\nNEEDS_OWNER: NO\nLANGUAGE: Portuguese\nREPLY: Glad you liked it!\nTRANSLATION: {translation}"
+        )
+
+        reply, _is_error, _needs_owner = draft_comment_reply(client, "ótimo vídeo!", "My Song")
+
+        assert reply == "Glad you liked it!", translation

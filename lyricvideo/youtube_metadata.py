@@ -259,17 +259,28 @@ def draft_comment_reply(
         f'"{comment_text}"\n\n'
         "Facts about this video -- the reply must never contradict them:\n"
         f"{_ai_song_facts(ai_song)}{_description_notes_fact(description_notes)}{VIDEO_CANT_BE_CHANGED}\n\n"
-        "Reply with EXACTLY three lines, each prefixed with its label:\n"
+        "Reply with EXACTLY five lines, each prefixed with its label:\n"
         "IS_ERROR_REPORT: <YES or NO -- is this reporting a mistake in the video, "
         "like wrong chords, sync issues, or wrong lyrics?>\n"
         f"NEEDS_OWNER: <YES or NO -- {NEEDS_OWNER_QUESTION}>\n"
-        "REPLY: <a short, friendly, genuine-sounding reply, written as the channel owner>"
+        "LANGUAGE: <the language the comment is written in, named in English>\n"
+        "REPLY: <a short, friendly, genuine-sounding reply, written as the channel owner, always in English>\n"
+        "TRANSLATION: <the same reply translated into the comment's language, or NONE if the comment is in English>"
     )
-    labels = ["IS_ERROR_REPORT", "NEEDS_OWNER", "REPLY"]
-    fields = _ask_for_fields(anthropic_client, model, 300, prompt, labels, ["REPLY"])
+    labels = ["IS_ERROR_REPORT", "NEEDS_OWNER", "LANGUAGE", "REPLY", "TRANSLATION"]
+    fields = _ask_for_fields(anthropic_client, model, 600, prompt, labels, ["REPLY"])
     is_error_report = fields["IS_ERROR_REPORT"].strip().upper().startswith("YES")
     needs_owner = not fields["NEEDS_OWNER"].strip().upper().startswith("NO")    # no clear answer: it waits for Approve
-    return fields["REPLY"].strip(), is_error_report, needs_owner
+    return _english_with_translation(fields["REPLY"], fields["TRANSLATION"]), is_error_report, needs_owner
+
+
+def _english_with_translation(reply: str, translation: str) -> str:
+    """Owner, 2026-12-13: "respond in English and also add the response in their language under it ... i cant approve
+    anything i cant read". The translation goes under the English, unless it is missing or only repeats it."""
+    reply, translation = reply.strip(), translation.strip()
+    if translation.rstrip(".").strip().upper() in {"", "NONE", "N/A", "NA"} or translation == reply:
+        return reply
+    return f"{reply}\n\n{translation}"
 
 
 def classify_genres(

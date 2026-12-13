@@ -19,7 +19,7 @@ the flagged backlog (below). Specs/plans live in `docs/superpowers/`. History: `
   new one (an identify-filled title is replaced, a typed one kept). "New Song" resets the form; the work dir is the file
   name until identify finishes. Left: form, Batch, log; right: YouTube, "⚙ Settings", comments.
   - Startup is lazy: `import lyricvideo.gui` loads none of torch, torchaudio, moviepy, anthropic,
-    googleapiclient, tensorflow, crema (gui's `_LazyAnthropic`, assemble's `_load_moviepy`).
+    googleapiclient, tensorflow, crema (`_LazyAnthropic`, `_load_moviepy`).
   - Quit: X and Relaunch Now ask first (`_confirm_quit_if_busy`) while a Generate/Redo/Batch, an upload or an Apply
     Update runs. `_run_worker` keeps `run_in_progress.json` (`run_resume.py`): a song cut off is
     offered at launch from its step (`_offer_unfinished_song`). `_shut_down` withdraws, then destroys; `_closing`
@@ -293,7 +293,7 @@ its Tk lacks Xft and breaks the GUI font.
 
 ## Update Available Feature
 
-Spec `2026-09-08-update-available-design.md`. `VERSION` = last release applied (never hand-edited). `lyricvideo/update/`: `version.py`, `release_client.py` (httpx)
+`VERSION` = last release applied (never hand-edited). `lyricvideo/update/`: `version.py`, `release_client.py` (httpx)
 against the unlisted `flyguy91355/LyricVideoGen-releases`, and `apply.py`
 -- allows `lyricvideo/`, `deep_review/`, `scripts/`, `tests/`, `docs/`, `requirements.txt`, `CLAUDE.md`, a bare
 top-level `*.py`/`*.sh`/`*.bat`; denies (always wins) `.env`, `songs/`, `work/`, `.venv/`. `cut_release.sh` ships that
@@ -373,8 +373,9 @@ then after `MAX_DRAFT_FAILURES` (3) is queued blank. A draft being or already po
 claimed (`_claim_posting`; its buttons off via `_DraftQueueView.set_busy`), released on failure; not connected says so
 and refreshes the label; Approve checks `is_video_public()`. An approved engagement comment's thread is marked seen;
 Dismissing one marks `engagement_comment_posted`.
-Replies: `list_new_comments(..., own_channel_id)` also reads new replies in threads the channel answered (posted to
-`parent_id`, drafted with `context`); `youtube_auto_approve_replies` posts a draft after
+Replies: English, the commenter's language under it (`_english_with_translation`). `list_new_comments(...,
+own_channel_id)` also reads replies in threads the channel answered (to `parent_id`, with `context`);
+`youtube_auto_approve_replies` posts a draft after
 `youtube_auto_reply_delay_hours` (random 1-2x, from the comment's time; `post_after`), only one whose `needs_owner` is
 False (`NEEDS_OWNER_QUESTION`: takedown/copyright/credit; None = not asked). Sent replies go to Posted Replies (`youtube_posted_replies.json`,
 `record_posted_reply`, `reply_id`); Save Edit there calls `update_comment` (50 units);
