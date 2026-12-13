@@ -1,4 +1,5 @@
 import queue
+import threading
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -1966,6 +1967,7 @@ def test_on_batch_done_refreshes_retry_upload_options(monkeypatch):
         generate_button=SimpleNamespace(configure=lambda **kw: None),
         redo_button=SimpleNamespace(configure=lambda **kw: None),
         batch_button=SimpleNamespace(configure=lambda **kw: None),
+        batch_stop_button=SimpleNamespace(configure=lambda **kw: None),
         progress_bar=SimpleNamespace(set=lambda v: None),
         status_var=SimpleNamespace(set=lambda v: None),
         _refresh_retry_upload_options=lambda: refreshed.append(True),
@@ -2194,7 +2196,7 @@ def test_the_batch_summary_counts_the_songs_held_before_their_video(monkeypatch)
     stub = _gui_stub(
         _batch_items=[1], _batch_index=1, status_var=SimpleNamespace(set=lambda v: None),
         progress_bar=SimpleNamespace(set=lambda v: None), generate_button=button, redo_button=button, batch_button=button,
-        _refresh_retry_upload_options=lambda: None,
+        batch_stop_button=button, _refresh_retry_upload_options=lambda: None,
     )
 
     LyricVideoGUI._on_batch_done(stub, {"succeeded": ["a"], "failed": [], "held": ["b", "c"]})
@@ -2209,7 +2211,7 @@ def test_a_stopped_batch_says_where_it_stopped_and_how_to_pick_up_again(monkeypa
     stub = _gui_stub(
         _batch_items=[1], _batch_index=1, status_var=SimpleNamespace(set=lambda v: None),
         progress_bar=SimpleNamespace(set=lambda v: None), generate_button=button, redo_button=button, batch_button=button,
-        _refresh_retry_upload_options=lambda: None,
+        batch_stop_button=button, _refresh_retry_upload_options=lambda: None,
     )
 
     LyricVideoGUI._on_batch_done(stub, {"succeeded": ["a"], "failed": [],
@@ -2732,3 +2734,123 @@ def _new_ctk_root(ctk):
         except Exception:
             if attempt == 2:
                 raise
+
+
+# --- Stop after this song (owner request, 2026-12-13) ------------------------------------------------------------------
+# The Batch had no stop control: stopping one meant closing the whole app, and on 12-12 that left it (uploads, AI songs,
+# comment replies) off for a day. The button lets the song in progress finish -- its video, EASY version and upload --
+# then the Batch stops and says how to pick up again.
+
+class _RecordingButton:
+    def __init__(self):
+        self.calls = []
+
+    def configure(self, **kw):
+        self.calls.append(kw)
+
+
+def _batch_titles_items(*titles):
+    return [BatchItem(audio_path=Path(f"{t}.mp3"), title=t, work_dir=Path(f"work/{t}"), already_done=False)
+            for t in titles]
+
+
+def _batch_done_results(stub):
+    messages = []
+    while not stub._queue.empty():
+        messages.append(stub._queue.get_nowait())
+    return [payload for kind, payload in messages if kind == "batch_done"][0]
+
+
+def test_stop_after_this_song_lets_the_song_finish_and_upload_then_stops_the_batch(monkeypatch):
+    monkeypatch.setattr("lyricvideo.gui.release_memory", lambda: None)
+    uploaded = []
+    monkeypatch.setattr("lyricvideo.gui._maybe_upload_to_youtube",
+                        lambda work_dir, settings, work_root=None: uploaded.append(work_dir.name))
+    stop = threading.Event()
+    ran = []
+
+    def fake_run_pipeline(audio_path, work_dir, title, **kwargs):
+        ran.append(title)
+        if title == "Two":
+            stop.set()                                     # the owner clicks while song Two is being made
+
+    monkeypatch.setattr("lyricvideo.gui.run_pipeline", fake_run_pipeline)
+    stub = _gui_stub(_queue=queue.Queue(), settings=Settings())
+
+    LyricVideoGUI._run_batch_worker(stub, _batch_titles_items("One", "Two", "Three", "Four"), stop)
+
+    assert ran == ["One", "Two"]
+    assert uploaded == ["One", "Two"]                     # the song in progress still finishes, upload included
+    results = _batch_done_results(stub)
+    assert results["succeeded"] == ["One", "Two"] and results["failed"] == []
+    assert results["stopped_by_owner"] == 2               # Three and Four were never started
+
+
+def test_a_stop_asked_during_the_last_song_is_just_a_normal_finish(monkeypatch):
+    monkeypatch.setattr("lyricvideo.gui.release_memory", lambda: None)
+    monkeypatch.setattr("lyricvideo.gui._maybe_upload_to_youtube", lambda work_dir, settings, work_root=None: None)
+    stop = threading.Event()
+    monkeypatch.setattr("lyricvideo.gui.run_pipeline", lambda audio_path, work_dir, title, **kw: stop.set())
+    stub = _gui_stub(_queue=queue.Queue(), settings=Settings())
+
+    LyricVideoGUI._run_batch_worker(stub, _batch_titles_items("Only"), stop)
+
+    assert "stopped_by_owner" not in _batch_done_results(stub)
+
+
+def test_the_stop_button_asks_the_batch_to_stop_and_shows_it_is_stopping():
+    button = _RecordingButton()
+    stub = _gui_stub(_batch_stop=threading.Event(), batch_stop_button=button,
+                     status_var=SimpleNamespace(set=lambda v: None))
+
+    LyricVideoGUI._on_stop_batch_after_song(stub)
+
+    assert stub._batch_stop.is_set()
+    assert button.calls[-1] == {"state": "disabled", "text": "Stopping after this song..."}
+
+
+def test_starting_a_batch_run_turns_on_the_stop_button_with_a_fresh_stop(monkeypatch):
+    started = []
+
+    class _NoStartThread:
+        def __init__(self, target, args=(), daemon=None):
+            started.append(args)
+
+        def start(self):
+            pass
+
+    monkeypatch.setattr("lyricvideo.gui.threading.Thread", _NoStartThread)
+    old = threading.Event()
+    old.set()                                              # left over from an earlier Batch that was stopped
+    button = _RecordingButton()
+    stub = _gui_stub(_batch_stop=old, batch_stop_button=button, status_var=SimpleNamespace(set=lambda v: None),
+                     progress_bar=SimpleNamespace(set=lambda v: None), _poll_queue=lambda: None,
+                     _run_batch_worker=lambda *a: None)
+    items = _batch_titles_items("One")
+
+    LyricVideoGUI._start_batch_run(stub, items)
+
+    assert stub._batch_stop is not old and not stub._batch_stop.is_set()
+    assert started == [(items, stub._batch_stop)]
+    assert button.calls[-1] == {"state": "normal", "text": "Stop after this song"}
+
+
+def test_a_batch_the_owner_stopped_says_how_many_were_left_and_how_to_pick_up_again(monkeypatch):
+    shown = []
+    monkeypatch.setattr("lyricvideo.gui.messagebox.showinfo", lambda title, message, **kw: shown.append((title, message)))
+    statuses = []
+    button = SimpleNamespace(configure=lambda **kw: None)
+    stop_button = _RecordingButton()
+    stub = _gui_stub(
+        _batch_items=[1], _batch_index=1, status_var=SimpleNamespace(set=statuses.append),
+        progress_bar=SimpleNamespace(set=lambda v: None), generate_button=button, redo_button=button,
+        batch_button=button, batch_stop_button=stop_button, _refresh_retry_upload_options=lambda: None,
+    )
+
+    LyricVideoGUI._on_batch_done(stub, {"succeeded": ["a", "b"], "failed": [], "stopped_by_owner": 49})
+
+    title, message = shown[0]
+    assert title == "Batch stopped"
+    assert "Succeeded: 2" in message and "49 songs not started" in message and "skip done songs" in message
+    assert statuses[-1] == "Batch stopped"
+    assert stop_button.calls[-1] == {"state": "disabled", "text": "Stop after this song"}

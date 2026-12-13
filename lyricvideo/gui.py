@@ -266,6 +266,7 @@ def _note_auto_retry_results(gui, results: dict | None, now: datetime) -> None:
 # or already posted this session, is claimed here per GUI; an Approve for a claimed draft does nothing.
 _POSTING_LOCK = threading.Lock()
 _NOT_CONNECTED_TITLE = "Not connected to YouTube"
+_BATCH_STOP_TEXT = "Stop after this song"
 _NOT_CONNECTED_MESSAGE = (
     "Your YouTube connection has expired (it lasts 7 days) or was never made. Click 'Connect to YouTube', then Approve "
     "again -- nothing was posted."
@@ -1778,6 +1779,13 @@ class LyricVideoGUI:
         )
         self.batch_button = ctk.CTkButton(batch_controls, text="Start Batch", command=self._on_start_batch, width=90)
         self.batch_button.pack(side="left", padx=8)
+        # Owner, 2026-12-13: with no stop control, stopping a Batch meant closing the whole app (and its uploads, AI
+        # songs and comment replies). This lets the song in progress finish -- video, EASY version, upload -- then stops.
+        self._batch_stop = threading.Event()
+        self.batch_stop_button = ctk.CTkButton(
+            batch_controls, text=_BATCH_STOP_TEXT, command=self._on_stop_batch_after_song, width=150, state="disabled",
+        )
+        self.batch_stop_button.pack(side="left", padx=8)
 
         self.log_widget = ctk.CTkTextbox(left, state="disabled", wrap="word")
         self.log_widget.pack(fill="both", expand=True, padx=10, pady=(0, 10))
@@ -2786,18 +2794,25 @@ class LyricVideoGUI:
         self._batch_results = {"succeeded": [], "skipped_already_done": [], "failed": []}
         self.status_var.set(f"Starting batch (0/{len(items)})...")
         self.progress_bar.set(0.0)
+        self._batch_stop = threading.Event()
+        self.batch_stop_button.configure(state="normal", text=_BATCH_STOP_TEXT)
 
-        thread = threading.Thread(target=self._run_batch_worker, args=(items,), daemon=True)
+        thread = threading.Thread(target=self._run_batch_worker, args=(items, self._batch_stop), daemon=True)
         thread.start()
         self.root.after(100, self._poll_queue)
 
-    def _run_batch_worker(self, items: list) -> None:
+    def _run_batch_worker(self, items: list, stop: threading.Event | None = None) -> None:
+        """`stop` set (Stop after this song) ends the Batch before the next song starts; the one in progress finishes."""
         writer = _QueueWriter(self._queue)
         old_stdout, old_stderr = sys.stdout, sys.stderr
         sys.stdout, sys.stderr = writer, writer
         results = {"succeeded": [], "skipped_already_done": [], "failed": []}
         try:
             for index, item in enumerate(items, start=1):
+                if stop is not None and stop.is_set():
+                    results["stopped_by_owner"] = len(items) - index + 1
+                    print(f"Batch stopped as asked, before {item.title!r} ({len(items) - index + 1} not started).")
+                    break
                 self._queue.put(("batch_file_start", (index, len(items), item.title)))
                 try:
                     undismiss_song("flagged", item.work_dir.name)     # regenerating a removed song brings it back to review
@@ -2842,6 +2857,12 @@ class LyricVideoGUI:
         finally:
             sys.stdout, sys.stderr = old_stdout, old_stderr
         self._queue.put(("batch_done", results))
+
+    def _on_stop_batch_after_song(self) -> None:
+        self._batch_stop.set()
+        self.batch_stop_button.configure(state="disabled", text="Stopping after this song...")
+        self.status_var.set("Stopping after this song...")
+        print("Batch: will stop once the song in progress is finished (its video, EASY version and upload).")
 
     def _on_batch_resolved(self, items: list) -> None:
         if not items:
@@ -2895,6 +2916,7 @@ class LyricVideoGUI:
         self.generate_button.configure(state="normal")
         self.redo_button.configure(state="normal")
         self.batch_button.configure(state="normal")
+        self.batch_stop_button.configure(state="disabled", text=_BATCH_STOP_TEXT)
         self._refresh_retry_upload_options()
 
         summary = (
@@ -2903,6 +2925,16 @@ class LyricVideoGUI:
         )
         if results.get("held"):
             summary += f"\nHeld for review (no video made): {len(results['held'])}"
+        if results.get("stopped_by_owner"):
+            left = results["stopped_by_owner"]
+            self.status_var.set("Batch stopped")
+            failed_names = "".join(f"\n  - {title}: {err}" for title, err in results["failed"])
+            messagebox.showinfo(
+                "Batch stopped",
+                f"{summary}{failed_names}\n\nStopped as you asked: {left} song{'s' if left != 1 else ''} not started. "
+                "To pick up again, run Batch on the same folder and answer Yes (skip done songs).",
+            )
+            return
         if results.get("stopped"):
             title, reason, left = results["stopped"]
             self.status_var.set("Batch stopped")

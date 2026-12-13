@@ -33,9 +33,9 @@ the flagged backlog (below). Specs/plans live in `docs/superpowers/`. History: `
     backs up its video and timing first. Generate/Redo refuse (naming the path) when the audio is gone.
   - **Batch: Process a Folder** (`batch.py`): every audio file in a folder, in turn. One prompt: Yes = skip done songs
     / No = regenerate all (each backed up like Redo) / Cancel (Esc, X). An erroring file is logged and skipped. In one
-    Batch a folder already given to the SAME known artist's file is shared (two rips are never made or uploaded
-    twice); any other artist gets its own folder as above. Existing stems -> `BatchItem.resume_stage="fetch_lyrics"`.
-    `release_memory()` (gc + Linux malloc_trim) after every song, pass or fail. The folder
+    Batch a folder already given to the SAME known artist's file is shared (made/uploaded once); any other
+    artist gets its own folder as above. Existing stems -> `BatchItem.resume_stage="fetch_lyrics"`. `release_memory()`
+    after every song. Stop after this song (`_batch_stop`): no next song starts. The folder
     path is never `.strip()`'d (`resolve_existing_folder()`); the last folder lives in its own JSON
     (`load_last_batch_folder`/`save_last_batch_folder`) -- not a Settings field: `SettingsPanel.collect()` replaces
     `Settings` wholesale and would reset any field with no widget.
