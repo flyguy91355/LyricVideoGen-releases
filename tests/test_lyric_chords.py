@@ -1,7 +1,7 @@
 """Chord names over the lyric words (owner, 2026-12-13): where each chord goes, and how it is drawn."""
 import pytest
 
-from lyricvideo.layout import ChordMark, build_scene, lyric_chord_marks
+from lyricvideo.layout import ChordMark, build_scene, lyric_chord_marks, song_chord_marks
 from lyricvideo.models import ChordEvent, ChordTrack, LyricLine, Word
 
 
@@ -69,7 +69,50 @@ def test_build_scene_attaches_marks_only_when_asked():
 
     assert all(sl.chords == [] for sl in plain.lines)
     assert [m.label for m in marked.lines[0].chords] == ["G", "D", "C"]
-    assert [m.label for m in marked.lines[1].chords] == ["C"]
+    assert marked.lines[1].chords == []           # still C from the line before: no name (owner, 12-14)
+
+
+def test_a_line_starting_on_the_chord_the_last_line_ended_on_gets_no_name():
+    """Owner (12-14): a chord name shows only where the chord changes -- reading back to the last name above the words
+    always tells you what's playing. "Coffee and the radio low" started with Em though the line before ended on Em."""
+    first = _line(("Six", 10.0, 10.4), ("hours", 10.5, 11.0))
+    second = _line(("Coffee", 12.0, 12.5), ("and", 12.6, 12.8), ("radio", 13.5, 14.0))
+    track = _track((9.0, 13.4, "Em"), (13.4, 16.0, "A"))
+
+    assert song_chord_marks([first, second], track) == [[ChordMark(0, 0.0, "Em")], [ChordMark(2, 0.0, "A")]]
+
+
+def test_a_chord_that_changed_between_lines_is_named_at_the_next_line_start():
+    first = _line(("Six", 10.0, 10.4), ("hours", 10.5, 11.0))
+    second = _line(("Coffee", 13.0, 13.5), ("and", 13.6, 13.8))
+    track = _track((9.0, 11.5, "Em"), (11.5, 16.0, "A"))
+
+    assert song_chord_marks([first, second], track) == [[ChordMark(0, 0.0, "Em")], [ChordMark(0, 0.0, "A")]]
+
+
+def test_a_chord_that_left_and_came_back_between_lines_is_not_named_again():
+    """Em, then D only in the gap, then Em again as the next line starts: the last name shown is still right."""
+    first = _line(("Six", 10.0, 10.4), ("hours", 10.5, 11.0))
+    second = _line(("Coffee", 13.0, 13.5), ("and", 13.6, 13.8))
+    track = _track((9.0, 11.5, "Em"), (11.5, 12.5, "D"), (12.5, 16.0, "Em"))
+
+    assert song_chord_marks([first, second], track) == [[ChordMark(0, 0.0, "Em")], []]
+
+
+def test_a_change_back_at_the_first_word_to_the_last_chord_shown_is_not_named():
+    first = _line(("Six", 10.0, 10.4), ("hours", 10.5, 11.0))
+    second = _line(("Coffee", 13.0, 13.5), ("and", 13.6, 13.8))
+    track = _track((9.0, 11.5, "Em"), (11.5, 13.2, "D"), (13.2, 16.0, "Em"))  # D just touches the first word
+
+    assert song_chord_marks([first, second], track) == [[ChordMark(0, 0.0, "Em")], []]
+
+
+def test_no_chord_between_two_lines_does_not_bring_the_same_chord_back():
+    first = _line(("Six", 10.0, 10.4), ("hours", 10.5, 11.0))
+    second = _line(("Coffee", 13.0, 13.5), ("and", 13.6, 13.8))
+    track = _track((9.0, 11.5, "Em"), (11.5, 12.5, "N"), (12.5, 16.0, "Em"))
+
+    assert song_chord_marks([first, second], track) == [[ChordMark(0, 0.0, "Em")], []]
 
 
 def test_a_hidden_line_gets_no_marks():

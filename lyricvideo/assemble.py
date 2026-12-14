@@ -15,7 +15,7 @@ from PIL import Image
 
 from .chord_diagram import clear_overlay_caches as _clear_diagram_overlay_caches
 from .chord_diagram import draw_capo_badge, draw_chord_legend
-from .layout import ImageSegment, _plausible_line_end, build_image_timeline, build_scene
+from .layout import ImageSegment, _plausible_line_end, build_image_timeline, build_scene, song_chord_marks
 from .melody_tab import tab_notes
 from .models import ChordTrack, LyricLine, current_chord_at
 from .render import (
@@ -468,6 +468,7 @@ def assemble_video(
     # Chord names over the lyric words (owner, 2026-12-13): only when the song has a real chord to print -- a
     # chordless song keeps its lyrics where they were.
     lyric_chords = show_lyric_chords and any(e.label not in ("N", "X") for e in chord_track.events)
+    chord_marks = song_chord_marks(lines, chord_track) if lyric_chords else None
 
     def make_frame(T: float):
         # T is the OUTER video's own timeline, which runs countdown_duration longer than the song itself -- song_t < 0
@@ -483,6 +484,7 @@ def assemble_video(
             lines, song_t, chord_track=chord_track, audio_duration=duration,
             image_timeline=image_timeline, image_transition_seconds=image_transition_seconds,
             lyric_preview_lead_seconds=lyric_preview_lead_seconds, lyric_chords=lyric_chords,
+            chord_marks=chord_marks,
         )
         if in_countdown:
             countdown_key = countdown_image_key()

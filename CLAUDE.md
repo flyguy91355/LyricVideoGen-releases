@@ -187,15 +187,15 @@ the flagged backlog (below). Specs/plans live in `docs/superpowers/`. History: `
    - Like/Subscribe (`render.draw_like_subscribe`, `like_subscribe_state`): a cursor clicks Subscribe, bell rings;
      count-in and last `like_subscribe_lead_seconds` (10).
    - Lyrics wrap at commas, else by word (`_split_line_into_rows`), never shrunk (`_rows_and_block_height`).
-     `_in_a_line()` (`_plausible_sung_intervals()`): past a line's plausible end the next shows as an unsung preview
-     (blank after the last), only `Settings.lyric_preview_lead_seconds` (3.0) ahead; `scroll_progress` uses
-     `_plausible_line_end()`; word highlight keys on each word's start.
+     `_in_a_line()` (`_plausible_sung_intervals()`): past a line's plausible end the next shows unsung (blank
+     after the last), only `Settings.lyric_preview_lead_seconds` (3.0) ahead; `scroll_progress` uses
+     `_plausible_line_end()`; a word lights at its start.
    - `layout.build_image_timeline()`: one segment per sung line; in gaps one per instrumental chord, short ones merged
-     forward to `Settings.image_min_hold_seconds` (2.0), boundaries always real chord onsets; a too-short gap holds
-     the prior image; Ken Burns paces to the block.
+     forward to `Settings.image_min_hold_seconds` (2.0), boundaries real chord onsets; a too-short gap holds the
+     prior image; Ken Burns paces to the block.
    - Lane labels shrink to 18 pt (`_lane_label_font`) else drop (`_lane_label_visible`). No title/artist.
-   - Chord names over the words (spec 12-13, `layout.lyric_chord_marks`, `Settings.show_lyric_chords`): a change
-     on the word within 0.35 s, else partway along the held word.
+   - Chord names over the words (spec 12-13, `layout.song_chord_marks`, `Settings.show_lyric_chords`): only where
+     it changes (not one still playing), on the word within 0.35 s, else partway along a held word.
    - **Melody tab** (`melody_tab.py`/`tab_strip.py`, spec 12-13, `Settings.show_melody_tab`): strip 0.815h-bottom,
      chord bar 0.575-0.80h, lyrics/count-in/notes at 0.42h (`tab_strip=`). Sung melody (Basic Pitch; per line, only
      notes pYIN agrees on; a line: >=85% <1.5 st off: slides pass); gaps >=4 s: lead (`htdemucs_6s`,

@@ -30,10 +30,12 @@ CHORD_ON_WORD_SECONDS = 0.35
 _NO_CHORD = ("N", "X")
 
 
-def lyric_chord_marks(line: LyricLine, chord_track: ChordTrack) -> list[ChordMark]:
+def lyric_chord_marks(line: LyricLine, chord_track: ChordTrack, previous: str | None = None) -> list[ChordMark]:
     """Where the chord names go over one lyric line: the chord playing as its first word starts over that word, then
     each change over the word whose start is within CHORD_ON_WORD_SECONDS of it, else partway along the word being
-    sung, by time. N.C. is never printed; the same chord again is printed once. Untimed words are passed over."""
+    sung, by time. A name is printed only where it differs from the last one shown -- `previous`, the last name over
+    the lines before (song_chord_marks) -- so reading back always gives the chord playing (owner, 12-14). N.C. is never
+    printed and changes nothing. Untimed words are passed over."""
     timed = [(i, w) for i, w in enumerate(line.words) if w.start_time is not None]
     if not timed:
         return []
@@ -45,12 +47,8 @@ def lyric_chord_marks(line: LyricLine, chord_track: ChordTrack) -> list[ChordMar
     if playing is not None and playing not in _NO_CHORD:
         marks.append(ChordMark(timed[0][0], 0.0, playing))
     for e in events:
-        if not (first_start + 0.05 < e.start < line_end):
+        if not (first_start + 0.05 < e.start < line_end) or e.label in _NO_CHORD:
             continue
-        if e.label in _NO_CHORD or e.label == playing:
-            playing = e.label
-            continue
-        playing = e.label
         index, word = min(timed, key=lambda iw: abs(iw[1].start_time - e.start))
         if abs(word.start_time - e.start) <= CHORD_ON_WORD_SECONDS:
             marks = [m for m in marks if not (m.word_index == index and m.fraction == 0.0)]
@@ -60,7 +58,25 @@ def lyric_chord_marks(line: LyricLine, chord_track: ChordTrack) -> list[ChordMar
         end = word.end_time if word.end_time is not None and word.end_time > e.start else line_end
         fraction = (e.start - word.start_time) / max(end - word.start_time, 1e-6)
         marks.append(ChordMark(index, min(max(fraction, 0.0), 1.0), e.label))
-    return sorted(marks, key=lambda m: (m.word_index, m.fraction))
+    shown: list[ChordMark] = []
+    for m in sorted(marks, key=lambda m: (m.word_index, m.fraction)):
+        if m.label != previous:
+            shown.append(m)
+            previous = m.label
+    return shown
+
+
+def song_chord_marks(lines: list[LyricLine], chord_track: ChordTrack) -> list[list[ChordMark]]:
+    """lyric_chord_marks for every line in order, each starting from the last name shown before it: a line that starts
+    on the chord still playing gets no name there."""
+    previous: str | None = None
+    out: list[list[ChordMark]] = []
+    for line in lines:
+        marks = lyric_chord_marks(line, chord_track, previous)
+        out.append(marks)
+        if marks:
+            previous = marks[-1].label
+    return out
 
 
 @dataclass
@@ -513,8 +529,10 @@ def build_scene(
     image_timeline: list[ImageSegment] | None = None,
     lyric_preview_lead_seconds: float = 3.0,
     lyric_chords: bool = False,
+    chord_marks: list[list[ChordMark]] | None = None,
 ) -> Scene:
-    """`lyric_chords`: each shown line carries the chord names over its words (lyric_chord_marks)."""
+    """`lyric_chords`: each shown line carries the chord names over its words -- `chord_marks` (song_chord_marks for
+    these lines, worked out once per video), else worked out here."""
     if not lines:
         raise ValueError("no lines to build a scene from")
 
@@ -578,6 +596,8 @@ def build_scene(
     )
 
     scene_lines: list[SceneLine] = []
+    if lyric_chords and chord_track is not None and chord_marks is None:
+        chord_marks = song_chord_marks(lines, chord_track)
     # Only current (0) and upcoming (+1..+window) lines are shown -- no previous line.
     for offset in range(0, window + 1):
         i = idx + offset
@@ -591,7 +611,7 @@ def build_scene(
             for w in line.words:
                 word_sung = bool(is_current and w.start_time is not None and w.start_time <= t)
                 words.append(SceneWord(text=w.word, word_active=word_sung))
-        chords = lyric_chord_marks(line, chord_track) if lyric_chords and chord_track is not None and words else []
+        chords = chord_marks[i] if lyric_chords and chord_marks is not None and words else []
         scene_lines.append(SceneLine(words=words, is_current=is_current, distance_from_current=offset, chords=chords))
 
     # Ken Burns progress spans the image's REAL on-screen duration -- until the

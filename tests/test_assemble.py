@@ -1432,3 +1432,20 @@ def test_a_song_with_no_chords_gets_no_chord_row(tmp_path, monkeypatch, test_fon
                                show_lyric_chords=True)
 
     assert seen[-1][1] is False
+
+
+def test_the_next_line_does_not_repeat_the_chord_the_current_line_ends_on(tmp_path, monkeypatch, test_font_path):
+    calls = {}
+    FakeAudioClip, FakeVideoClip = _fake_clips(calls)
+    monkeypatch.setattr("lyricvideo.assemble.AudioFileClip", lambda path: FakeAudioClip())
+    monkeypatch.setattr("lyricvideo.assemble.VideoClip", FakeVideoClip)
+    seen = _scene_spy(monkeypatch)
+    from lyricvideo.assemble import assemble_video
+    lines = [LyricLine(words=[Word(word="one", start_time=0.0, end_time=0.8)], start_time=0.0, end_time=0.8),
+             LyricLine(words=[Word(word="two", start_time=1.0, end_time=1.8)], start_time=1.0, end_time=1.8)]
+    assemble_video(lines, ChordTrack(events=[ChordEvent(0.0, 6.0, "G")]), tmp_path, tmp_path / "audio.wav",
+                   tmp_path / "final.mp4", font_path=test_font_path, countdown_beats=0, show_lyric_chords=True)
+    calls["make_frame"](0.2)
+
+    scene = seen[-1][0]
+    assert [m.label for m in scene.lines[0].chords] == ["G"] and scene.lines[1].chords == []
