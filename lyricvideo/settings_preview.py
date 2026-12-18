@@ -13,7 +13,8 @@ from .layout import ChordMark, Scene, SceneLine, SceneWord
 from .models import ChordEvent, ChordTrack, current_chord_at
 from .pipeline import ordered_unique_chords, resolve_font
 from .melody_tab import Section
-from .render import draw_chord_bar, draw_scene
+from .guitar_neck import draw_guitar_neck
+from .render import WITH_NECK, draw_chord_bar, draw_scene
 from .settings import Settings
 from .tab_strip import TabNote, draw_tab_strip
 
@@ -54,10 +55,12 @@ def render_preview_frame(settings: Settings, preview_size: tuple[int, int] = PRE
 
     background = Image.new("RGB", frame_size, (30, 30, 40))  # same fallback color assemble.py uses
     tab_strip = settings.show_melody_tab
+    neck = tab_strip and settings.show_guitar_neck
+    layout = WITH_NECK if neck else tab_strip
     frame = draw_scene(
         _PREVIEW_SCENE, background, font_path,
         font_size=render_kwargs["lyric_size"], text_color=render_kwargs["text_color"], frame_size=frame_size,
-        tab_strip=tab_strip, lyric_chords=render_kwargs["show_lyric_chords"],
+        tab_strip=layout, lyric_chords=render_kwargs["show_lyric_chords"],
         lyric_chord_color=render_kwargs["lyric_chord_color"],
     )
     frame = draw_chord_bar(
@@ -67,7 +70,7 @@ def render_preview_frame(settings: Settings, preview_size: tuple[int, int] = PRE
         panel_alpha=render_kwargs["panel_alpha"], chord_now_size=render_kwargs["chord_now_size"],
         chord_next_size=render_kwargs["chord_next_size"], show_chord_timeline=render_kwargs["show_chord_timeline"],
         show_key_bpm=render_kwargs["show_key_bpm"], timeline_window_sec=render_kwargs["timeline_window_sec"],
-        tab_strip=tab_strip,
+        tab_strip=layout,
     )
     current = current_chord_at(_PREVIEW_CHORD_TRACK, _PREVIEW_TIME)
     frame = draw_chord_legend(
@@ -81,7 +84,11 @@ def render_preview_frame(settings: Settings, preview_size: tuple[int, int] = PRE
     if tab_strip:
         frame = draw_tab_strip(frame, _PREVIEW_TAB_NOTES, _PREVIEW_TAB_SECTIONS, _PREVIEW_TIME, font_path,
                                frame_size=frame_size, accent_color=render_kwargs["accent_color"],
-                               panel_color=render_kwargs["panel_color"])
+                               panel_color=render_kwargs["panel_color"], slim=neck)
+    if neck:
+        frame = draw_guitar_neck(frame, _PREVIEW_TAB_NOTES, _PREVIEW_TIME, font_path, key=_PREVIEW_CHORD_TRACK.key,
+                                 prefer_flats=settings.prefer_flats, frame_size=frame_size,
+                                 accent_color=render_kwargs["accent_color"], panel_color=render_kwargs["panel_color"])
     if frame.size != preview_size:
         frame = frame.resize(preview_size, Image.LANCZOS)
     return frame

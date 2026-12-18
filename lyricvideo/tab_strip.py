@@ -26,8 +26,31 @@ STRIP_ALPHA = 215                  # darker than the chord bar's panel: fret num
 # 1080p geometry (scaled to the frame): x across 1920, y down from the strip's top.
 _LEFT, _RIGHT, _NOW_X = 210, 1885, 430
 _PX_PER_SECOND = 300
-_FIRST_STRING_Y, _STRING_GAP = 46, 25
 _LONGEST_NOTE_SECONDS = 12.0       # notes starting this long before the left edge are not looked at
+# The slim strip sits under the guitar neck (guitar_neck.py; owner, 2026-12-17: "the scrolling tab can be smaller").
+SLIM_STRIP_TOP_FRAC = 953 / 1080
+
+
+@dataclass(frozen=True)
+class _Geometry:
+    """The strip's 1080p sizes (y down from the strip's top; fonts in px)."""
+    first_string_y: int
+    string_gap: int
+    name_font: int
+    now_font: int
+    now_y: int                     # the NOW word's baseline
+    now_reach: int                 # the NOW line runs this far past the outer strings
+    label_font: int
+    label_ys: tuple[int, int]
+    small_font: int
+    big_font: int
+    box_half: int
+    pad: int
+    line_w: int
+
+
+_FULL = _Geometry(46, 25, 20, 20, 22, 22, 24, (64, 96), 22, 26, 15, 4, 5)
+_SLIM = _Geometry(26, 17, 15, 15, 17, 12, 20, (36, 62), 17, 20, 11, 3, 4)
 
 
 @dataclass(frozen=True)
@@ -52,22 +75,25 @@ def strip_label(sections, t: float) -> str:
 
 @lru_cache(maxsize=8)
 def _strip_background(size: tuple[int, int], frame_size: tuple[int, int], font_path: str,
-                      panel_color: tuple[int, int, int], accent_color: tuple[int, int, int]) -> Image.Image:
+                      panel_color: tuple[int, int, int], accent_color: tuple[int, int, int],
+                      g: _Geometry = _FULL) -> Image.Image:
     """The strip's still parts: panel, top rule, string lines and names, NOW line and word."""
     w, h = size
     sx, sy = frame_size[0] / 1920, frame_size[1] / 1080
     img = Image.new("RGBA", size, (*panel_color, STRIP_ALPHA))
     d = ImageDraw.Draw(img)
     d.rectangle([0, 0, w, max(1, round(3 * sy)) - 1], fill=(*accent_color, 255))
-    name_font = load_font(font_path, max(8, round(20 * sy)))
+    name_font = load_font(font_path, max(8, round(g.name_font * sy)))
     for i, name in enumerate(STRING_NAMES):
-        y = round((_FIRST_STRING_Y + i * _STRING_GAP) * sy)
+        y = round((g.first_string_y + i * g.string_gap) * sy)
         d.line([round(_LEFT * sx), y, round(_RIGHT * sx), y], fill=(*STRING_COLOR, 255), width=max(1, round(2 * sy)))
         d.text((round((_LEFT - 26) * sx), y), name, font=name_font, fill=(*STRING_LABEL_COLOR, 255), anchor="lm")
     now_x = round(_NOW_X * sx)
-    d.line([now_x, round((_FIRST_STRING_Y - 22) * sy), now_x, round((_FIRST_STRING_Y + 5 * _STRING_GAP + 22) * sy)],
+    d.line([now_x, round((g.first_string_y - g.now_reach) * sy), now_x,
+            round((g.first_string_y + 5 * g.string_gap + g.now_reach) * sy)],
            fill=(*accent_color, 255), width=max(2, round(4 * sy)))
-    d.text((now_x, round(22 * sy)), "NOW", font=name_font, fill=(*accent_color, 255), anchor="ms")
+    d.text((now_x, round(g.now_y * sy)), "NOW", font=load_font(font_path, max(8, round(g.now_font * sy))),
+           fill=(*accent_color, 255), anchor="ms")
     return img
 
 
@@ -81,37 +107,41 @@ def draw_tab_strip(
     frame_size: tuple[int, int] = FRAME_SIZE,
     accent_color: tuple[int, int, int] = ACCENT_COLOR,
     panel_color: tuple[int, int, int] = (11, 18, 32),
+    slim: bool = False,
 ) -> Image.Image:
     """The strip composited over the bottom of `frame` at song time `t`. `notes` sorted by start; `sections` only the
-    ones that have notes (an empty part shows no label). Returns a new image; `frame` is not mutated."""
+    ones that have notes (an empty part shows no label). `slim`: the smaller strip under the guitar neck, from
+    SLIM_STRIP_TOP_FRAC down. Returns a new image; `frame` is not mutated."""
     w, h = frame_size
-    top = int(h * TAB_STRIP_TOP_FRAC)
+    g = _SLIM if slim else _FULL
+    top = round(h * SLIM_STRIP_TOP_FRAC) if slim else int(h * TAB_STRIP_TOP_FRAC)
     sx, sy = w / 1920, h / 1080
     region = frame.crop((0, top, w, h)).convert("RGBA")
     region.alpha_composite(_strip_background(region.size, tuple(frame_size), font_path, tuple(panel_color),
-                                             tuple(accent_color)))
+                                             tuple(accent_color), g))
     d = ImageDraw.Draw(region)
 
     label = strip_label(sections, t)
     if label:
-        label_font = load_font(font_path, max(8, round(24 * sy)))
+        label_font = load_font(font_path, max(8, round(g.label_font * sy)))
         first, second = label.split(" ")
-        d.text((round(24 * sx), round(64 * sy)), first, font=label_font, fill=LABEL_COLOR)
-        d.text((round(24 * sx), round(96 * sy)), second, font=label_font, fill=LABEL_COLOR)
+        d.text((round(24 * sx), round(g.label_ys[0] * sy)), first, font=label_font, fill=LABEL_COLOR)
+        d.text((round(24 * sx), round(g.label_ys[1] * sy)), second, font=label_font, fill=LABEL_COLOR)
 
     pps, now_x = _PX_PER_SECOND * sx, _NOW_X * sx
     left, right = _LEFT * sx, _RIGHT * sx
     seen_from = t - (now_x - left) / pps - _LONGEST_NOTE_SECONDS
     seen_to = t + (right - now_x) / pps
     starts = [n.start for n in notes]
-    small, big = load_font(font_path, max(8, round(22 * sy))), load_font(font_path, max(8, round(26 * sy)))
-    line_w, box_half, pad = max(2, round(5 * sy)), round(15 * sy), round(4 * sx)
+    small = load_font(font_path, max(8, round(g.small_font * sy)))
+    big = load_font(font_path, max(8, round(g.big_font * sy)))
+    line_w, box_half, pad = max(2, round(g.line_w * sy)), round(g.box_half * sy), round(g.pad * sx)
     for n in notes[bisect.bisect_left(starts, seen_from):bisect.bisect_right(starts, seen_to)]:
         x0 = now_x + (n.start - t) * pps
         x1 = now_x + (n.end - t) * pps
         if x1 < left - 30 * sx or x0 > right:
             continue
-        y = round((_FIRST_STRING_Y + n.string * _STRING_GAP) * sy)
+        y = round((g.first_string_y + n.string * g.string_gap) * sy)
         playing, past = n.start <= t < n.end, n.end <= t
         hue = LEAD_COLOR if n.part == "lead" else accent_color
         ahead = LEAD_AHEAD_COLOR if n.part == "lead" else MELODY_AHEAD_COLOR

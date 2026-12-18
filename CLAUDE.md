@@ -11,13 +11,12 @@ the flagged backlog (below). Specs/plans live in `docs/superpowers/`. History: `
 
 - **Linux and Windows.** Launchers `run_playalongvideoproduction.sh`/`.bat` call the venv's own `python`, never
   `source .venv/bin/activate`; `venv.py`'s `venv_python()` resolves `.venv/bin/python` vs
-  `.venv/Scripts/python.exe` -- read every `.venv/bin/python` so. `.gitattributes`: `*.sh`/`.githooks/*`
-  LF, `*.bat` CRLF.
-- **GUI** (`gui.py`, CustomTkinter; desktop icon or the launcher): pick an audio file -- title/artist/lyrics are
+  `.venv/Scripts/python.exe` -- read every `.venv/bin/python` so.
+- **GUI** (`gui.py`, CustomTkinter): pick an audio file -- title/artist/lyrics are
   identified and fetched, chords detected; the title field is an optional override (its live YouTube-title preview
   is not fed into it) -- then Generate. Picking another file clears the identified artist and identifies the
   new one (an identify-filled title is replaced, a typed one kept). "New Song" resets the form; the work dir is the file
-  name until identify finishes. Left: form, Batch, log; right: YouTube, "⚙ Settings", comments.
+  name until identify finishes.
   - Startup is lazy: `import lyricvideo.gui` loads none of torch, torchaudio, moviepy, anthropic,
     googleapiclient, tensorflow, crema (`_LazyAnthropic`, `_load_moviepy`).
   - Quit: X and Relaunch Now ask first (`_confirm_quit_if_busy`) while a Generate/Redo/Batch, an upload or an Apply
@@ -162,7 +161,7 @@ the flagged backlog (below). Specs/plans live in `docs/superpowers/`. History: `
    of the library, re-bought (3 tries), a thumbnail on it remade; can't check: held. Lettering never rejects.
 7. **render** (`assemble.py`/`layout.py`/`render.py`) -- lyrics (karaoke word sweep, Ken Burns), NOW/NEXT/timeline chord
    bar, Key/BPM badge, chord legend over the audio into `work_dir/<slug>.mp4`. Font: `--font`, else
-   `Settings.font_path`, via `pipeline.resolve_font` (a missing file -> `default_font()` with a warning; candidates
+   `Settings.font_path`, via `pipeline.resolve_font` (missing -> `default_font()`, warned:
    DejaVu/Liberation/Arial Bold/Segoe UI Bold). All text via `render.load_font()` (per-thread cache: never share
    FreeType faces across threads).
    - **Atomic output**: renders to `<name>.mp4.rendering` (temp audio `.rendering-audio.m4a` beside it), checks the
@@ -178,8 +177,8 @@ the flagged backlog (below). Specs/plans live in `docs/superpowers/`. History: `
    - Legend: one diagram per unique chord (`pipeline.ordered_unique_chords()`), upper-left, current one highlighted.
      `chord_shapes.py` covers 12 roots x 5 qualities (sharp and flat names) from `tombatossals/chords-db` (MIT), except
      hand-picked Em7 022030. `chord_diagram._legend_layout()` sizes from the chord count: <=2 rows, <=0.35h including
-     its top margin, never past `Settings.chord_legend_size`; panel opacity `chord_diagram_panel_alpha` (235); "Nfr"
-     sits left of the low-E string. `Settings.show_chord_legend` toggles it.
+     its top margin, never past `Settings.chord_legend_size`; panel opacity `chord_diagram_panel_alpha` (235).
+     `Settings.show_chord_legend` toggles it.
    - Count-in: `Settings.countdown_beats` (4; 0 off) beats of `60/bpm` (120 if none), AT LEAST `countdown_seconds` (4 s:
      `countdown_beat_count`, 4-16 beats) over the song's FIRST FRAME (scene at 0, real image,
      `_first_available_image_key()`; chord bar/chart at the first non-N chord), `render.draw_countdown()`;
@@ -200,6 +199,8 @@ the flagged backlog (below). Specs/plans live in `docs/superpowers/`. History: `
      chord bar 0.575-0.80h, lyrics/count-in/notes at 0.42h (`tab_strip=`). Sung melody (Basic Pitch; per line, only
      notes pYIN agrees on; a line: >=85% <1.5 st off: slides pass); gaps >=4 s: lead (`htdemucs_6s`,
      `lead_section_passes`). Cached: `melody_tab.json` (EASY: its song's, capo frets). Fail: no strip.
+     **Neck** (`guitar_neck.py`, spec 12-17, `show_guitar_neck`): frets 0-15 over a `slim=` strip, lights its notes;
+     dots: key notes only (EASY: shape key, capo = nut); `render.WITH_NECK`: bar 0.565-0.725h, lyrics 0.415h.
    - Support note (`draw_support_note`): `support_overlay_text` (blank = off) + `_subtext`, under the count-in
      box till lyrics show (<=15 s), centered after the last (`lyric_screen_window`); a gap <5 s: corner label
      (`draw_support_overlay`), last `support_overlay_lead_seconds`. `support_description_text`: description
@@ -341,7 +342,7 @@ Gear links (`gear_links.py`): Amazon list `~/.playalongvideoproduction/gear_link
 <=5 per video, new `kind` first, least-shown, kept (`gear_links_picked.json`); song_info `gear_group`; after the key note.
 Thumbnails (`thumbnail*.py`): `Settings.generate_thumbnails` -> `thumbnail.jpg` after render: one of the SONG'S OWN pictures (`images/`,
 Sonnet picks the best clean one, else a new one), kept as `thumbnail_bg.png`; full title left of every
-chord diagram; a long artist: 2 full-size lines; EASY reuses it + green "EASY CHORDS · CAPO n" badge. Set after upload (`set_thumbnail`, 50 units,
+chord diagram; EASY reuses it + green "EASY CHORDS · CAPO n" badge. Set after upload (`set_thumbnail`, 50 units,
 soft-fail; channel must be phone-verified); `scripts/backfill_thumbnails.py`.
 `BANNED_ON_YOUTUBE.txt` (`banned.py`): folder skipped everywhere. `AI_GENERATED.txt`
 (`ai_generated.py`, our AI songs): description invents no band facts; N.C. over music filled (`chord_gaps`).

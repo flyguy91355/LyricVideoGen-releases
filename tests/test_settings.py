@@ -168,6 +168,8 @@ def test_render_kwargs_maps_resolution_and_colors():
         "chord_legend_scale": 1.0,
         "chord_diagram_panel_alpha": 235,
         "show_lyric_chords": True,
+        "show_guitar_neck": True,
+        "prefer_flats": True,
         "lyric_chord_color": (255, 210, 63),
         "min_hold_seconds": 2.0,
         "image_transition_seconds": 0.25,
@@ -389,6 +391,22 @@ def test_the_melody_tab_is_on_by_default_and_can_be_turned_off(tmp_path):
     Settings(show_melody_tab=False).save(path)
     assert Settings.load(path).show_melody_tab is False
     assert Settings.from_dict({"show_melody_tab": "yes"}).show_melody_tab is True       # a wrong type -> the default
+
+
+def test_the_guitar_neck_is_on_by_default_and_can_be_turned_off(tmp_path):
+    path = tmp_path / "settings.json"
+
+    assert Settings().show_guitar_neck is True
+    Settings(show_guitar_neck=False).save(path)
+    assert Settings.load(path).show_guitar_neck is False
+    assert Settings.from_dict({"show_guitar_neck": "yes"}).show_guitar_neck is True     # a wrong type -> the default
+
+
+def test_render_kwargs_carries_the_neck_and_the_flats_setting():
+    assert Settings().render_kwargs()["show_guitar_neck"] is True
+    assert Settings(show_guitar_neck=False).render_kwargs()["show_guitar_neck"] is False
+    assert Settings().render_kwargs()["prefer_flats"] is True
+    assert Settings(prefer_flats=False).render_kwargs()["prefer_flats"] is False
 
 
 def test_chord_names_over_lyrics_are_on_and_yellow_by_default():

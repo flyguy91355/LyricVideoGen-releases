@@ -79,6 +79,17 @@ def test_render_preview_frame_shows_the_melody_tab_strip_only_when_on():
     assert not np.array_equal(on[bottom:], off[bottom:])
 
 
+def test_render_preview_frame_shows_the_guitar_neck_only_with_the_tab_on():
+    neck = np.array(render_preview_frame(Settings(show_melody_tab=True, show_guitar_neck=True)))
+    no_neck = np.array(render_preview_frame(Settings(show_melody_tab=True, show_guitar_neck=False)))
+    no_tab = np.array(render_preview_frame(Settings(show_melody_tab=False, show_guitar_neck=True)))
+    neither = np.array(render_preview_frame(Settings(show_melody_tab=False, show_guitar_neck=False)))
+
+    band = slice(int(neck.shape[0] * 0.74), int(neck.shape[0] * 0.87))       # the neck's panel
+    assert not np.array_equal(neck[band], no_neck[band])
+    assert np.array_equal(no_tab, neither)
+
+
 def test_render_preview_frame_shows_chord_names_only_when_on():
     def yellow(settings):
         a = np.asarray(render_preview_frame(settings)).astype(int)

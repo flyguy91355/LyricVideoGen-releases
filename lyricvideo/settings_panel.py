@@ -519,6 +519,7 @@ class SettingsPanel(ctk.CTkScrollableFrame):
         self._slider("chord_diagram_panel_alpha", "Chord chart background opacity", 0, 255, 51,
                      lambda v: f"{int(v / 255 * 100)}%", parse=_parse_percent_of_255)
         self._check("show_melody_tab", "Show melody tab (bottom)")
+        self._check("show_guitar_neck", "Show guitar neck")
         self._check("show_lyric_chords", "Chord names over lyrics")
 
         self._section("AI songs")

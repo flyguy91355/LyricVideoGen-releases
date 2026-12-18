@@ -58,6 +58,7 @@ class Settings:
     show_lyric_chords: bool = True  # chord names over the lyric words (owner, 2026-12-13)
     lyric_chord_color: str = "#ffd23f"  # their colour: yellow
     show_melody_tab: bool = True  # the scrolling melody tab strip along the bottom (melody_tab.py; owner, 2026-12-13)
+    show_guitar_neck: bool = True  # the guitar neck above the melody tab (guitar_neck.py; owner, 2026-12-17)
 
     # --- Image pacing (layout.py / assemble.py) ---------------------------
     image_min_hold_seconds: float = 2.0  # instrumental stretch: a background image stays on
@@ -193,6 +194,8 @@ class Settings:
             "chord_legend_scale": self.chord_legend_size / 100.0,
             "chord_diagram_panel_alpha": self.chord_diagram_panel_alpha,
             "show_lyric_chords": self.show_lyric_chords,
+            "show_guitar_neck": self.show_guitar_neck,
+            "prefer_flats": self.prefer_flats,           # the neck's note letters are spelled like the chords
             "lyric_chord_color": hex_to_rgb(self.lyric_chord_color),
             "min_hold_seconds": self.image_min_hold_seconds,
             "image_transition_seconds": self.image_transition_seconds,

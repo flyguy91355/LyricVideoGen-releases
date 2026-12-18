@@ -5,13 +5,14 @@ from lyricvideo.layout import Scene, SceneLine, SceneWord
 from lyricvideo.melody_tab import Section
 from lyricvideo.render import (
     CHORD_BOX_LAYOUT_DEFAULT,
+    WITH_NECK,
     _support_note_card,
     compute_chord_bar_layout,
     content_center_y,
     draw_countdown,
     draw_scene,
 )
-from lyricvideo.tab_strip import LEAD_COLOR, TabNote, draw_tab_strip, strip_label
+from lyricvideo.tab_strip import LEAD_COLOR, SLIM_STRIP_TOP_FRAC, TabNote, draw_tab_strip, strip_label
 
 HD = (1920, 1080)
 
@@ -69,6 +70,32 @@ def test_the_end_note_sits_above_the_raised_chord_bar(test_font_path):
 
     assert card[3] <= 621
     assert abs((card[1] + card[3]) / 2 - 453) <= 2
+
+
+
+# ---- with the guitar neck above the strip (guitar_neck.py; owner, 2026-12-17) ----
+
+def test_with_the_neck_the_chord_bar_runs_from_0565_to_0725():
+    assert compute_chord_bar_layout(HD, tab_strip=WITH_NECK)["chord_box"] == (120, 610, 1800, 783)
+
+
+def test_with_the_neck_the_lyrics_centre_on_0415_and_tab_only_is_unchanged():
+    assert content_center_y(HD, tab_strip=WITH_NECK) == 448
+    assert content_center_y(HD, tab_strip=True) == 453
+
+
+def test_with_the_neck_the_count_in_box_follows_the_lyrics_centre(test_font_path):
+    top, bottom = _rows_with_content(draw_countdown(_black(), 3, test_font_path, tab_strip=WITH_NECK))
+
+    assert abs((top + bottom) / 2 - 448) <= 2
+
+
+def test_with_the_neck_the_start_note_fits_between_the_count_in_and_the_chord_bar(test_font_path):
+    card = _support_note_card("Tips & gear links in the description", "I earn a small commission", test_font_path,
+                              HD, 1.0, "start", tab_strip=WITH_NECK)[-1]
+
+    assert card[1] >= 448 + int(1080 * 0.12) // 2
+    assert card[3] <= 610
 
 
 MELODY = [Section(0.0, 10.0, "melody")]
@@ -155,3 +182,46 @@ def test_a_long_held_note_keeps_its_fret_number_after_its_start_scrolls_off(test
     e_row = int(1080 * 0.815) + 46
     above_the_line = np.asarray(out).astype(int)[e_row - 12:e_row - 4, 205:260]     # the line itself is 5 px high
     assert (np.abs(above_the_line - np.array(LEAD_COLOR)).max(axis=2) <= 6).sum() > 100   # the orange box, at the edge
+
+
+# ---- the slim strip under the guitar neck (owner, 2026-12-17: "the scrolling tab can be smaller for sure") ----
+
+def test_the_slim_strip_starts_at_953_of_1080():
+    assert round(1080 * SLIM_STRIP_TOP_FRAC) == 953
+
+
+def test_the_slim_strip_draws_only_from_its_own_top(test_font_path):
+    out = draw_tab_strip(_black(), [TabNote(4.9, 5.4, 2, 5, "melody")], MELODY, 5.0, test_font_path, slim=True)
+
+    a = np.asarray(out)
+    top = round(1080 * SLIM_STRIP_TOP_FRAC)
+    assert a[:top].max() == 0
+    assert a[top:].max() > 0
+
+
+def test_the_slim_strip_scales_to_720p(test_font_path):
+    out = draw_tab_strip(_black((1280, 720)), [TabNote(1.0, 1.5, 3, 2, "melody")], MELODY, 1.0, test_font_path,
+                         frame_size=(1280, 720), slim=True)
+
+    a = np.asarray(out)
+    top = round(720 * SLIM_STRIP_TOP_FRAC)
+    assert a[:top].max() == 0 and a[top:].max() > 0
+
+
+def test_a_lead_note_at_now_is_orange_on_the_slim_strip_on_its_string(test_font_path):
+    lead = [Section(0.0, 20.0, "lead")]
+    out = draw_tab_strip(_black(), [TabNote(10.0, 10.6, 1, 8, "lead")], lead, 10.2, test_font_path, slim=True)
+
+    b_row = 953 + 26 + 17                                     # the B string on the slim strip
+    a = np.asarray(out).astype(int)[b_row - 2:b_row + 3, 380:460]
+    assert (np.abs(a - np.array(LEAD_COLOR)).max(axis=2) <= 6).sum() > 50
+
+
+def test_slim_notes_scroll_at_the_same_speed(test_font_path):
+    note = [TabNote(6.0, 6.5, 0, 3, "melody")]
+    e_row = 953 + 26
+
+    early = _leftmost_note_x(draw_tab_strip(_black(), note, MELODY, 4.0, test_font_path, slim=True), e_row)
+    later = _leftmost_note_x(draw_tab_strip(_black(), note, MELODY, 4.5, test_font_path, slim=True), e_row)
+
+    assert abs((early - later) - 150) <= 3

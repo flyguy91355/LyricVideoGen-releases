@@ -1309,8 +1309,9 @@ def test_lyric_screen_window_follows_the_lyric_display_rules():
 def _tab_spies(monkeypatch):
     from lyricvideo import assemble as assemble_module
 
-    seen = {"bar": [], "strip": []}
+    seen = {"bar": [], "strip": [], "slim": [], "neck": []}
     real_bar, real_strip = assemble_module.draw_chord_bar, assemble_module.draw_tab_strip
+    real_neck = assemble_module.draw_guitar_neck
 
     def bar(frame, chord_track, t, font_path, **kwargs):
         seen["bar"].append(kwargs.get("tab_strip"))
@@ -1318,10 +1319,16 @@ def _tab_spies(monkeypatch):
 
     def strip(frame, notes, sections, t, font_path, **kwargs):
         seen["strip"].append((list(notes), list(sections), t))
+        seen["slim"].append(kwargs.get("slim", False))
         return real_strip(frame, notes, sections, t, font_path, **kwargs)
+
+    def neck(frame, notes, t, font_path, **kwargs):
+        seen["neck"].append((list(notes), t, kwargs))
+        return real_neck(frame, notes, t, font_path, **kwargs)
 
     monkeypatch.setattr(assemble_module, "draw_chord_bar", bar)
     monkeypatch.setattr(assemble_module, "draw_tab_strip", strip)
+    monkeypatch.setattr(assemble_module, "draw_guitar_neck", neck)
     return assemble_module, seen
 
 
@@ -1340,8 +1347,9 @@ def _render_one_frame(tmp_path, monkeypatch, test_font_path, at, **kwargs):
     monkeypatch.setattr("lyricvideo.assemble.VideoClip", FakeVideoClip)
     assemble_module, seen = _tab_spies(monkeypatch)
     lines = [LyricLine(words=[Word(word="hi", start_time=0.0, end_time=1.0)], start_time=0.0, end_time=1.0)]
+    chord_track = kwargs.pop("chord_track", ChordTrack())
     assemble_module.assemble_video(
-        lines, ChordTrack(), tmp_path, tmp_path / "audio.wav", tmp_path / "final.mp4", font_path=test_font_path,
+        lines, chord_track, tmp_path, tmp_path / "audio.wav", tmp_path / "final.mp4", font_path=test_font_path,
         countdown_beats=0, **kwargs,
     )
     frame = calls["make_frame"](at)
@@ -1376,6 +1384,67 @@ def test_an_easy_versions_strip_counts_frets_from_the_capo(tmp_path, monkeypatch
     seen, _frame = _render_one_frame(tmp_path, monkeypatch, test_font_path, 0.3, melody_tab=tab, capo=2)
 
     assert seen["strip"][0][0] == tab_notes(tab, capo=2)
+
+
+# ---- the guitar neck above the strip (guitar_neck.py; owner, 2026-12-17) ----
+
+def test_with_the_neck_on_the_frame_gets_the_neck_and_its_layout(tmp_path, monkeypatch, test_font_path):
+    from lyricvideo.render import WITH_NECK
+
+    seen, frame = _render_one_frame(tmp_path, monkeypatch, test_font_path, 0.3, melody_tab=_a_melody_tab(),
+                                    show_guitar_neck=True, chord_track=ChordTrack(key="G major"))
+
+    assert seen["bar"] == [WITH_NECK]
+    assert seen["slim"] == [True]
+    (notes, t, kwargs), = seen["neck"]
+    assert notes == seen["strip"][0][0]                       # the very notes the strip draws
+    assert t == pytest.approx(0.3)
+    assert (kwargs["key"], kwargs["capo"], kwargs["prefer_flats"]) == ("G major", 0, True)
+    assert frame.shape[:2] == (1080, 1920)
+
+
+def test_with_the_neck_off_frames_are_todays(tmp_path, monkeypatch, test_font_path):
+    seen, _frame = _render_one_frame(tmp_path, monkeypatch, test_font_path, 0.3, melody_tab=_a_melody_tab(),
+                                     show_guitar_neck=False)
+
+    assert seen["bar"] == [True]
+    assert seen["slim"] == [False]
+    assert seen["neck"] == []
+
+
+def test_the_neck_needs_tab_notes(tmp_path, monkeypatch, test_font_path):
+    from lyricvideo.melody_tab import MelodyTab
+
+    for tab in (None, MelodyTab(sections=[], notes=[], melody_agreement=0.2, lead_shown=0, lead_empty=0)):
+        seen, _frame = _render_one_frame(tmp_path, monkeypatch, test_font_path, 0.3, melody_tab=tab,
+                                         show_guitar_neck=True)
+
+        assert seen["bar"] == [False]
+        assert seen["strip"] == [] and seen["neck"] == []
+
+
+def test_an_easy_versions_neck_counts_from_the_capo_and_uses_the_shape_key(tmp_path, monkeypatch, test_font_path):
+    from lyricvideo.melody_tab import tab_notes
+
+    tab = _a_melody_tab()
+    seen, _frame = _render_one_frame(tmp_path, monkeypatch, test_font_path, 0.3, melody_tab=tab, capo=2,
+                                     show_guitar_neck=True, chord_track=ChordTrack(key="G major"),
+                                     prefer_flats=False)
+
+    (notes, _t, kwargs), = seen["neck"]
+    assert notes == tab_notes(tab, capo=2)
+    assert (kwargs["key"], kwargs["capo"], kwargs["prefer_flats"]) == ("G major", 2, False)
+
+
+def test_assemble_video_takes_every_render_setting(tmp_path, monkeypatch, test_font_path):
+    from lyricvideo.settings import Settings
+
+    kwargs = Settings().render_kwargs()
+    kwargs["frame_size"] = (1920, 1080)
+    seen, _frame = _render_one_frame(tmp_path, monkeypatch, test_font_path, 0.3, melody_tab=_a_melody_tab(),
+                                     **kwargs)
+
+    assert len(seen["neck"]) == 1                              # the owner's default: the neck is on
 
 
 def _scene_spy(monkeypatch):

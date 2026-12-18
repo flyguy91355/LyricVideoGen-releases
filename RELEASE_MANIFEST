@@ -19,6 +19,7 @@ docs/superpowers/plans/2026-09-27-whisper-hotwords-anchoring.md
 docs/superpowers/plans/2026-12-12-gear-links.md
 docs/superpowers/plans/2026-12-13-chords-over-lyrics.md
 docs/superpowers/plans/2026-12-13-melody-tab.md
+docs/superpowers/plans/2026-12-17-guitar-neck.md
 docs/superpowers/specs/2026-09-06-tab-pdf-video-generator-design.md
 docs/superpowers/specs/2026-09-08-update-available-design.md
 docs/superpowers/specs/2026-09-09-chord-detection-merge-design.md
@@ -35,6 +36,7 @@ docs/superpowers/specs/2026-09-27-whisper-hotwords-anchoring-design.md
 docs/superpowers/specs/2026-12-12-gear-links-design.md
 docs/superpowers/specs/2026-12-13-chords-over-lyrics-design.md
 docs/superpowers/specs/2026-12-13-melody-tab-design.md
+docs/superpowers/specs/2026-12-17-guitar-neck-design.md
 lyricvideo/__init__.py
 lyricvideo/ai_generated.py
 lyricvideo/align.py
@@ -55,6 +57,7 @@ lyricvideo/dismissed_songs.py
 lyricvideo/fetch_lyrics.py
 lyricvideo/gear_links.py
 lyricvideo/gui.py
+lyricvideo/guitar_neck.py
 lyricvideo/identify.py
 lyricvideo/image_library.py
 lyricvideo/image_library_import.py
@@ -171,6 +174,7 @@ tests/test_gui_behavior_uploads.py
 tests/test_gui_create_song.py
 tests/test_gui_perf_imports.py
 tests/test_gui_perf_lists.py
+tests/test_guitar_neck.py
 tests/test_identify.py
 tests/test_image_library.py
 tests/test_image_library_import.py

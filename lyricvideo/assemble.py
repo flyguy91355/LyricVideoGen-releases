@@ -16,12 +16,13 @@ from PIL import Image
 from .chord_diagram import clear_overlay_caches as _clear_diagram_overlay_caches
 from .chord_diagram import draw_capo_badge, draw_chord_legend
 from .layout import ImageSegment, _plausible_line_end, build_image_timeline, build_scene, song_chord_marks
+from .guitar_neck import draw_guitar_neck
 from .melody_tab import tab_notes
 from .models import ChordTrack, LyricLine, current_chord_at
 from .render import (
     ACCENT_COLOR, DIM_TEXT_COLOR, FRAME_SIZE, apply_ken_burns, crossfade_backgrounds, draw_chord_bar, draw_countdown,
     draw_like_subscribe, draw_scene, draw_support_note, draw_support_overlay, ken_burns_preset_for_key,
-    SupportNoteState, support_note_state,
+    SupportNoteState, WITH_NECK, support_note_state,
 )
 from .render import clear_overlay_caches as _clear_render_overlay_caches
 from .tab_strip import draw_tab_strip
@@ -380,6 +381,8 @@ def assemble_video(
     capo: int | None = None,
     key_label: str | None = None,
     melody_tab=None,
+    show_guitar_neck: bool = False,
+    prefer_flats: bool = True,
 ) -> None:
     out_path = Path(out_path)
     _load_moviepy()
@@ -464,6 +467,10 @@ def assemble_video(
     tab_strip = bool(strip_notes)
     strip_sections = [s for s in melody_tab.sections if any(s.start <= n.start < s.end for n in strip_notes)] \
         if tab_strip else []
+    # The guitar neck (owner, 2026-12-17; guitar_neck.py) sits right above a slimmer strip, lighting the strip's own
+    # notes; the chord bar and lyrics move up (render.WITH_NECK). No strip, no neck.
+    neck = tab_strip and show_guitar_neck
+    layout = WITH_NECK if neck else tab_strip
 
     # Chord names over the lyric words (owner, 2026-12-13): only when the song has a real chord to print -- a
     # chordless song keeps its lyrics where they were.
@@ -511,7 +518,7 @@ def assemble_video(
             bg = crossfade_backgrounds(prev_bg, bg, scene.image_blend)
         frame = draw_scene(
             scene, bg, font_path, font_size=lyric_size, text_color=text_color, frame_size=frame_size,
-            tab_strip=tab_strip, lyric_chords=lyric_chords, lyric_chord_color=lyric_chord_color,
+            tab_strip=layout, lyric_chords=lyric_chords, lyric_chord_color=lyric_chord_color,
         )
         chord_t = first_chord_start if in_countdown else song_t   # count-in: the FIRST chord to play, NOW
         frame = draw_chord_bar(
@@ -520,7 +527,7 @@ def assemble_video(
             panel_color=panel_color, panel_alpha=panel_alpha, chord_now_size=chord_now_size,
             chord_next_size=chord_next_size, show_chord_timeline=show_chord_timeline,
             show_key_bpm=show_key_bpm, timeline_window_sec=timeline_window_sec, key_label=key_label,
-            tab_strip=tab_strip,
+            tab_strip=layout,
         )
         current = current_chord_at(chord_track, chord_t)
         frame = draw_chord_legend(
@@ -535,17 +542,22 @@ def assemble_video(
         )
         if tab_strip:                  # the count-in shows the first notes coming (real song time, below zero)
             frame = draw_tab_strip(frame, strip_notes, strip_sections, T - countdown_duration, font_path,
-                                   frame_size=frame_size, accent_color=accent_color, panel_color=panel_color)
+                                   frame_size=frame_size, accent_color=accent_color, panel_color=panel_color,
+                                   slim=neck)
+        if neck:
+            frame = draw_guitar_neck(frame, strip_notes, T - countdown_duration, font_path, key=chord_track.key,
+                                     capo=capo or 0, prefer_flats=prefer_flats, frame_size=frame_size,
+                                     accent_color=accent_color, panel_color=panel_color)
         note = support_note(T)
         if note.place in ("start", "end"):
             frame = draw_support_note(
                 frame, support_overlay_text, support_overlay_subtext, font_path, place=note.place, alpha=note.alpha,
                 frame_size=frame_size, accent_color=accent_color, panel_color=panel_color, scale=support_overlay_scale,
-                tab_strip=tab_strip,
+                tab_strip=layout,
             )
         if in_countdown:
             frame = draw_countdown(frame, countdown_beats - min(countdown_beats - 1, int(T / beat_duration)), font_path,
-                                   frame_size=frame_size, accent_color=accent_color, tab_strip=tab_strip)
+                                   frame_size=frame_size, accent_color=accent_color, tab_strip=layout)
             if show_like_subscribe and like_subscribe_on_countdown:
                 frame = draw_like_subscribe(
                     frame, T, countdown_duration, font_path, frame_size=frame_size, benefit_text=like_subscribe_text,

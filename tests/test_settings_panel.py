@@ -31,6 +31,7 @@ def _raw_defaults() -> dict:
         "min_chord_seconds": 0.5,
         "show_chord_legend": True,
         "show_melody_tab": True,
+        "show_guitar_neck": True,
         "show_lyric_chords": True,
         "lyric_chord_color": "#ffd23f",
         "chord_legend_size": 100.0,
@@ -332,6 +333,14 @@ def test_the_melody_tab_box_shows_and_changes_the_setting(panel_factory):
     assert panel.vars["show_melody_tab"].get() is False
     panel.vars["show_melody_tab"].set(True)
     assert panel.collect().show_melody_tab is True
+
+
+def test_the_guitar_neck_box_shows_and_changes_the_setting(panel_factory):
+    panel = panel_factory(Settings(show_guitar_neck=False))
+
+    assert panel.vars["show_guitar_neck"].get() is False
+    panel.vars["show_guitar_neck"].set(True)
+    assert panel.collect().show_guitar_neck is True
 
 
 def test_the_lyric_chords_box_and_colour_change_the_settings(panel_factory):
