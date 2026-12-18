@@ -68,6 +68,23 @@ Built with 0.38h / 0.555h first; the check on a song with two rows of chord char
   and label use the shape key (`chord_track.key`), so they match the chord names. The label reads "G SHAPES".
 - **Unknown key** (`chord_track.key` blank or unreadable): no key dots and no label. The playing note still lights.
 
+## Chords while sung (owner, 2026-12-17, after v2.0.140)
+
+Doug asked whether the neck shows the melody or the lead, and suggested: "when the song plays a full chord, the neck
+displays that, and then when playing solo, notes are played". He saw a mock-up (`reports/neck_chord_idea.png`) and
+picked "Show the chord".
+
+- Inside a lead-guitar section of the tab, the neck lights the solo notes exactly as v2.0.140 does.
+- Everywhere else (sung lines, the gaps between them), it shows the chord being played now: its shape from the chord
+  charts (`chord_shapes.get_chord_shape`), each sounding string lit at its fret in the chord-name yellow
+  (`lyric_chord_color`) with the note's letter, open strings lit at the open spot. It changes when the chord bar's NOW
+  changes. N.C. or a chord with no shape: nothing lit.
+- Trade-off he accepted: while the song is sung, the neck no longer matches the tab below it (the tab keeps the melody).
+- My call, the count-in: what plays at the song's first moment decides. A song that opens with a solo section shows
+  nothing until its first note; any other opening shows the first chord (what the chord bar shows as NOW).
+- My call, muted strings: a small "×" at the open spot, covering that string's key dot (the mock-up drew it on top).
+- EASY versions: the chord bar already shows capo shapes, and the neck counts frets from the capo, so the shapes line up.
+
 ## Settings
 
 `show_guitar_neck: bool = True`, a checkbox "Show guitar neck" under "Show melody tab (bottom)". It only matters when the

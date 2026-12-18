@@ -6,7 +6,10 @@ in the test clips the owner approved (bigger, brighter key dots after "the notes
 
 Positions along the neck are in fret units: the open strings at OPEN_U, the nut at 0, fret f's middle at f - 0.5.
 An EASY CHORD version counts frets from the capo and its key is the shape key, so the capo is the neck's nut and the
-letters match the video's chord names."""
+letters match the video's chord names.
+
+While the song is sung (anywhere outside a lead-guitar section) the neck shows the chord being played instead of the
+melody -- owner, 2026-12-17: "Show the chord" -- in the chord-name yellow; in a solo it lights the solo's notes."""
 from __future__ import annotations
 
 import bisect
@@ -14,10 +17,11 @@ from functools import lru_cache
 
 from PIL import Image, ImageDraw
 
+from .chord_shapes import get_chord_shape
 from .chord_theory import spell_in_key
 from .key_estimate import parse_key
 from .melody_tab import MAX_FRET, STRINGS
-from .render import ACCENT_COLOR, FRAME_SIZE, load_font
+from .render import ACCENT_COLOR, FRAME_SIZE, LYRIC_CHORD_COLOR, load_font
 from .tab_strip import LEAD_COLOR, STRING_LABEL_COLOR, STRING_NAMES, STRIP_ALPHA, TabNote
 
 # 1080p geometry, scaled to the frame. The strings and their names line up with the tab strip's.
@@ -44,6 +48,13 @@ _KEY_DOT_R, _KEY_FONT = 11, 15
 _PLAYING_R, _PLAYING_FONT, _GLOW = 16, 19, 5
 FADE_SECONDS = 0.3
 _LONGEST_NOTE_SECONDS = 12.0       # notes starting this long before t are not looked at
+
+
+def neck_shows_lead(sections, t: float) -> bool:
+    """True when the neck lights the solo's notes (t inside a lead-guitar section), False when it shows the chord.
+    The count-in (t < 0) is judged at the song's first moment."""
+    t = max(t, 0.0)
+    return any(s.part == "lead" and s.start <= t < s.end for s in sections)
 
 
 def scale_pitch_classes(tonic: int, mode: str) -> frozenset[int]:
@@ -159,11 +170,14 @@ def draw_guitar_neck(
     frame_size: tuple[int, int] = FRAME_SIZE,
     accent_color: tuple[int, int, int] = ACCENT_COLOR,
     panel_color: tuple[int, int, int] = (11, 18, 32),
+    chord: str | None = None,
+    chord_color: tuple[int, int, int] = LYRIC_CHORD_COLOR,
 ) -> Image.Image:
-    """The neck composited over its band of `frame` at song time `t`: the key's notes (none when `key` can't be read),
-    and every note of `notes` (sorted by start) playing at t -- or ended under FADE_SECONDS ago, fading -- lit at its
-    string and fret, orange for lead guitar, `accent_color` for the sung melody. Returns a new image; `frame` is not
-    changed."""
+    """The neck composited over its band of `frame` at song time `t`: the key's notes (none when `key` can't be read);
+    `chord`'s shape (the chord charts' fingering) lit in `chord_color`, a muted string's key dot covered by an "x"
+    (nothing for N.C. or a chord with no shape); and every note of `notes` (sorted by start) playing at t -- or
+    ended under FADE_SECONDS ago, fading -- lit at its string and fret, orange for lead guitar, `accent_color` for
+    the sung melody. Returns a new image; `frame` is not changed."""
     w, h = frame_size
     sx, sy = w / 1920, h / 1080
     parsed = parse_key(key)
@@ -171,6 +185,10 @@ def draw_guitar_neck(
     region = frame.crop((0, top, w, bottom)).convert("RGBA")
     region.alpha_composite(_neck_background(tuple(frame_size), font_path, parsed, capo, prefer_flats,
                                             tuple(panel_color)))
+    names = note_names(*parsed, prefer_flats) if parsed else note_names(0, "major", False)
+    shape = get_chord_shape(chord) if chord else None
+    if shape is not None:
+        _draw_chord(region, shape, names, top, frame_size, font_path, tuple(chord_color))
     starts = [n.start for n in notes]
     lit = []
     for n in notes[bisect.bisect_left(starts, t - _LONGEST_NOTE_SECONDS):bisect.bisect_right(starts, t)]:
@@ -179,7 +197,6 @@ def draw_guitar_neck(
         elif 0 <= t - n.end < FADE_SECONDS:
             lit.append((n, 1.0 - (t - n.end) / FADE_SECONDS))
     if lit:
-        names = note_names(*parsed, prefer_flats) if parsed else note_names(0, "major", False)
         layer = Image.new("RGBA", region.size, (0, 0, 0, 0))
         d = ImageDraw.Draw(layer)
         font = load_font(font_path, max(8, round(_PLAYING_FONT * sy)))
@@ -197,3 +214,35 @@ def draw_guitar_neck(
     out = frame.copy()
     out.paste(region.convert(frame.mode), (0, top))
     return out
+
+
+def _draw_chord(region: Image.Image, shape, names: list[str], top: int, frame_size: tuple[int, int], font_path: str,
+                color: tuple[int, int, int]) -> None:
+    """`shape` (low E first; -1 muted, 0 open, else a fret counted from base_fret) lit on the neck band `region`."""
+    sy = frame_size[1] / 1080
+    layer = Image.new("RGBA", region.size, (0, 0, 0, 0))
+    d = ImageDraw.Draw(layer)
+    font = load_font(font_path, max(8, round(_PLAYING_FONT * sy)))
+    # Key-dot size, not the solo note's: a chord often has neighbouring strings at one fret (A: x02220), and
+    # strings 23 px apart only fit 22 px dots side by side.
+    dot_font = load_font(font_path, max(8, round(_KEY_FONT * sy)))
+    r, glow = _KEY_DOT_R * sy, (_KEY_DOT_R + 3) * sy
+    for i, f in enumerate(shape.frets):
+        string = len(STRINGS) - 1 - i
+        if f < 0:
+            x, y = spot_xy(string, 0, frame_size)
+            y -= top
+            hide = (_KEY_DOT_R + 2) * sy
+            d.ellipse([x - hide, y - hide, x + hide, y + hide], fill=(*BOARD_COLOR, 255))
+            d.text((x, y), "x", font=font, fill=(*NUT_COLOR, 255), anchor="mm")
+            continue
+        fret = f if f == 0 or shape.base_fret == 1 else f + shape.base_fret - 1
+        if fret > MAX_FRET:
+            continue
+        x, y = spot_xy(string, fret, frame_size)
+        y -= top
+        d.ellipse([x - glow, y - glow, x + glow, y + glow], fill=(*color, 80))
+        d.ellipse([x - r, y - r, x + r, y + r], fill=(*color, 255), outline=(255, 255, 255, 255),
+                  width=max(1, round(2 * sy)))
+        d.text((x, y), names[(STRINGS[string] + fret) % 12], font=dot_font, fill=(20, 20, 20, 255), anchor="mm")
+    region.alpha_composite(layer)

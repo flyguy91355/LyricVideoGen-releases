@@ -90,9 +90,21 @@ def test_render_preview_frame_shows_the_guitar_neck_only_with_the_tab_on():
     assert np.array_equal(no_tab, neither)
 
 
-def test_render_preview_frame_shows_chord_names_only_when_on():
-    def yellow(settings):
+def test_the_preview_neck_shows_the_chord_being_played():
+    """Owner, 2026-12-17: "Show the chord" -- the preview is at a sung moment (NOW = G), so its neck shows G."""
+    def chord_pixels(settings):
         a = np.asarray(render_preview_frame(settings)).astype(int)
+        band = a[int(a.shape[0] * 0.74):int(a.shape[0] * 0.87)]           # the neck's panel
+        return int((np.abs(band - np.array([255, 210, 63])).max(axis=2) <= 30).sum())
+
+    assert chord_pixels(Settings(show_melody_tab=True, show_guitar_neck=True)) > 5       # small preview, key-dot size
+    assert chord_pixels(Settings(show_melody_tab=True, show_guitar_neck=False)) == 0
+
+
+def test_render_preview_frame_shows_chord_names_only_when_on():
+    def yellow(settings):                  # above the chord bar: the neck's chord is yellow too (2026-12-17)
+        a = np.asarray(render_preview_frame(settings)).astype(int)
+        a = a[:int(a.shape[0] * 0.55)]
         return int((np.abs(a - np.array([255, 210, 63])).max(axis=2) <= 30).sum())
 
     assert yellow(Settings(show_lyric_chords=True)) > 3

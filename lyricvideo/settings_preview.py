@@ -13,7 +13,7 @@ from .layout import ChordMark, Scene, SceneLine, SceneWord
 from .models import ChordEvent, ChordTrack, current_chord_at
 from .pipeline import ordered_unique_chords, resolve_font
 from .melody_tab import Section
-from .guitar_neck import draw_guitar_neck
+from .guitar_neck import draw_guitar_neck, neck_shows_lead
 from .render import WITH_NECK, draw_chord_bar, draw_scene
 from .settings import Settings
 from .tab_strip import TabNote, draw_tab_strip
@@ -85,10 +85,13 @@ def render_preview_frame(settings: Settings, preview_size: tuple[int, int] = PRE
         frame = draw_tab_strip(frame, _PREVIEW_TAB_NOTES, _PREVIEW_TAB_SECTIONS, _PREVIEW_TIME, font_path,
                                frame_size=frame_size, accent_color=render_kwargs["accent_color"],
                                panel_color=render_kwargs["panel_color"], slim=neck)
-    if neck:
-        frame = draw_guitar_neck(frame, _PREVIEW_TAB_NOTES, _PREVIEW_TIME, font_path, key=_PREVIEW_CHORD_TRACK.key,
-                                 prefer_flats=settings.prefer_flats, frame_size=frame_size,
-                                 accent_color=render_kwargs["accent_color"], panel_color=render_kwargs["panel_color"])
+    if neck:                   # as in a video: the chord while sung, a solo's notes (assemble.py)
+        chord = None if neck_shows_lead(_PREVIEW_TAB_SECTIONS, _PREVIEW_TIME) else (current.label if current else None)
+        frame = draw_guitar_neck(frame, [n for n in _PREVIEW_TAB_NOTES if n.part == "lead"], _PREVIEW_TIME, font_path,
+                                 key=_PREVIEW_CHORD_TRACK.key, prefer_flats=settings.prefer_flats,
+                                 frame_size=frame_size, accent_color=render_kwargs["accent_color"],
+                                 panel_color=render_kwargs["panel_color"], chord=chord,
+                                 chord_color=render_kwargs["lyric_chord_color"])
     if frame.size != preview_size:
         frame = frame.resize(preview_size, Image.LANCZOS)
     return frame

@@ -6,10 +6,12 @@ from lyricvideo.guitar_neck import (
     key_spots,
     neck_band,
     neck_label,
+    neck_shows_lead,
     note_names,
     scale_pitch_classes,
     spot_xy,
 )
+from lyricvideo.melody_tab import Section
 from lyricvideo.tab_strip import LEAD_COLOR, TabNote
 
 HD = (1920, 1080)
@@ -131,3 +133,84 @@ def test_the_input_frame_is_not_changed(test_font_path):
     draw_guitar_neck(frame, [TabNote(0.0, 1.0, 0, 3, "lead")], 0.5, test_font_path, key="G major")
 
     assert np.asarray(frame).max() == 0
+
+
+# ---- chords while sung (owner, 2026-12-17: "Show the chord") ----
+
+YELLOW = (255, 210, 63)
+
+
+def _lit(img, string, fret, colour=YELLOW):
+    """Lit = lots of exact `colour` in the spot's own cell (strings are 23 px apart; a lit chord dot's fill, letter
+    aside, is about 200 pixels, and a neighbour's never reaches in)."""
+    x, y = (round(v) for v in spot_xy(string, fret))
+    cell = np.asarray(img).astype(int)[y - 11:y + 12, x - 12:x + 13]
+    return int((cell == np.array(colour)).all(axis=2).sum()) > 100
+
+
+def test_a_chord_lights_its_shape_in_the_chord_colour(test_font_path):
+    out = draw_guitar_neck(_black(), [], 1.0, test_font_path, key="G major", chord="C", chord_color=YELLOW)
+
+    # C = x32010, low E to high e; the neck's string 0 is the high e
+    assert all(_lit(out, s, f) for s, f in [(4, 3), (3, 2), (2, 0), (1, 1), (0, 0)])
+    assert not _lit(out, 5, 3) and not _lit(out, 4, 2)
+
+
+def test_a_muted_string_covers_its_key_dot(test_font_path):
+    plain = draw_guitar_neck(_black(), [], 1.0, test_font_path, key="G major")
+    chord = draw_guitar_neck(_black(), [], 1.0, test_font_path, key="G major", chord="C")
+    x, y = spot_xy(5, 0)                              # the low E: muted in C, an E (in G major) gets a key dot
+
+    assert _pixel(chord, (x - 9, y)) != _pixel(plain, (x - 9, y))
+    assert not _lit(chord, 5, 0)
+
+
+def test_chord_dots_on_neighbouring_strings_do_not_overlap(test_font_path):
+    out = draw_guitar_neck(_black(), [], 1.0, test_font_path, key="A major", chord="A")    # x02220
+
+    x, y_d = (round(v) for v in spot_xy(3, 2))
+    _x, y_g = (round(v) for v in spot_xy(2, 2))
+    between = np.asarray(out).astype(int)[(y_d + y_g) // 2, x]
+    assert tuple(between) != YELLOW                    # the two fills don't meet halfway between the strings
+    assert _lit(out, 3, 2) and _lit(out, 2, 2) and _lit(out, 1, 2)
+
+
+def test_a_barre_chord_counts_from_its_base_fret(test_font_path):
+    out = draw_guitar_neck(_black(), [], 1.0, test_font_path, key="E major", chord="G#m")   # 133111 from fret 4
+
+    assert _lit(out, 5, 4) and _lit(out, 4, 6) and _lit(out, 3, 6) and _lit(out, 0, 4)
+
+
+def test_no_chord_or_an_unknown_one_lights_nothing(test_font_path):
+    plain = np.asarray(draw_guitar_neck(_black(), [], 1.0, test_font_path, key="G major"))
+
+    for label in (None, "N", "X", "Qq9"):
+        out = draw_guitar_neck(_black(), [], 1.0, test_font_path, key="G major", chord=label)
+        assert np.array_equal(np.asarray(out), plain)
+
+
+def test_a_chord_and_a_fading_solo_note_both_show(test_font_path):
+    note = TabNote(1.0, 2.0, 1, 8, "lead")
+    out = draw_guitar_neck(_black(), [note], 2.1, test_font_path, key="G major", chord="C")
+
+    x, y = spot_xy(1, 8)
+    assert _pixel(out, (x - 11, y)) != (0, 0, 0)
+    assert _lit(out, 4, 3)
+
+
+def test_the_neck_shows_the_solo_only_inside_a_lead_section():
+    sections = [Section(0.0, 6.0, "lead"), Section(8.0, 10.0, "melody"), Section(12.0, 20.0, "lead")]
+
+    assert neck_shows_lead(sections, -1.0)            # count-in: the song opens with the guitar
+    assert neck_shows_lead(sections, 3.0)
+    assert not neck_shows_lead(sections, 7.0)         # a gap: the chord
+    assert not neck_shows_lead(sections, 9.0)         # sung: the chord
+    assert neck_shows_lead(sections, 12.0)
+    assert not neck_shows_lead(sections, 25.0)        # after the last section: the chord
+
+
+def test_the_count_in_shows_what_plays_at_the_songs_first_moment():
+    assert not neck_shows_lead([Section(1.0, 4.0, "melody"), Section(5.0, 9.0, "lead")], -2.0)
+    assert not neck_shows_lead([Section(20.0, 30.0, "lead")], -2.0)     # a chord intro before a late solo
+    assert not neck_shows_lead([Section(20.0, 30.0, "lead")], 5.0)
+    assert not neck_shows_lead([], 3.0)

@@ -1397,10 +1397,50 @@ def test_with_the_neck_on_the_frame_gets_the_neck_and_its_layout(tmp_path, monke
     assert seen["bar"] == [WITH_NECK]
     assert seen["slim"] == [True]
     (notes, t, kwargs), = seen["neck"]
-    assert notes == seen["strip"][0][0]                       # the very notes the strip draws
+    assert notes == [n for n in seen["strip"][0][0] if n.part == "lead"]     # the strip's own solo notes
     assert t == pytest.approx(0.3)
     assert (kwargs["key"], kwargs["capo"], kwargs["prefer_flats"]) == ("G major", 0, True)
     assert frame.shape[:2] == (1080, 1920)
+
+
+def _a_tab_with_a_solo():
+    from lyricvideo.melody_tab import MelodyTab, Note, Section
+
+    return MelodyTab(sections=[Section(0.0, 1.0, "melody"), Section(1.0, 6.0, "lead")],
+                     notes=[Note(0.2, 0.5, 64, 0.5), Note(0.5, 0.9, 67, 0.5), Note(2.0, 3.5, 71, 0.5, "lead")],
+                     melody_agreement=0.9, lead_shown=1, lead_empty=0)
+
+
+_G_THEN_D = ChordTrack(events=[ChordEvent(0.0, 2.5, "G"), ChordEvent(2.5, 6.0, "D")], key="G major")
+
+
+def test_while_sung_the_neck_shows_the_chord_not_the_melody(tmp_path, monkeypatch, test_font_path):
+    """Owner, 2026-12-17: "Show the chord" -- sung parts light the chord being played, solos their notes."""
+    seen, _frame = _render_one_frame(tmp_path, monkeypatch, test_font_path, 0.3, melody_tab=_a_tab_with_a_solo(),
+                                     show_guitar_neck=True, chord_track=_G_THEN_D)
+
+    (notes, _t, kwargs), = seen["neck"]
+    assert kwargs["chord"] == "G"
+    assert [n.part for n in notes] == ["lead"]                # no melody notes; the solo's note waits for its time
+    assert any(n.part == "melody" for n in seen["strip"][0][0])   # the strip still shows the melody
+
+
+def test_in_a_solo_the_neck_lights_the_notes_and_no_chord(tmp_path, monkeypatch, test_font_path):
+    seen, _frame = _render_one_frame(tmp_path, monkeypatch, test_font_path, 3.0, melody_tab=_a_tab_with_a_solo(),
+                                     show_guitar_neck=True, chord_track=_G_THEN_D)
+
+    (notes, _t, kwargs), = seen["neck"]
+    assert kwargs["chord"] is None
+    assert [n.part for n in notes] == ["lead"]
+
+
+def test_a_no_chord_moment_lights_no_chord(tmp_path, monkeypatch, test_font_path):
+    track = ChordTrack(events=[ChordEvent(0.0, 2.5, "N"), ChordEvent(2.5, 6.0, "D")], key="G major")
+    seen, _frame = _render_one_frame(tmp_path, monkeypatch, test_font_path, 0.3, melody_tab=_a_tab_with_a_solo(),
+                                     show_guitar_neck=True, chord_track=track)
+
+    (_notes, _t, kwargs), = seen["neck"]
+    assert kwargs["chord"] is None
 
 
 def test_with_the_neck_off_frames_are_todays(tmp_path, monkeypatch, test_font_path):
@@ -1432,7 +1472,7 @@ def test_an_easy_versions_neck_counts_from_the_capo_and_uses_the_shape_key(tmp_p
                                      prefer_flats=False)
 
     (notes, _t, kwargs), = seen["neck"]
-    assert notes == tab_notes(tab, capo=2)
+    assert notes == [n for n in tab_notes(tab, capo=2) if n.part == "lead"]
     assert (kwargs["key"], kwargs["capo"], kwargs["prefer_flats"]) == ("G major", 2, False)
 
 

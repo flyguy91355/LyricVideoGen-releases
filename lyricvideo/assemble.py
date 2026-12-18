@@ -16,7 +16,7 @@ from PIL import Image
 from .chord_diagram import clear_overlay_caches as _clear_diagram_overlay_caches
 from .chord_diagram import draw_capo_badge, draw_chord_legend
 from .layout import ImageSegment, _plausible_line_end, build_image_timeline, build_scene, song_chord_marks
-from .guitar_neck import draw_guitar_neck
+from .guitar_neck import draw_guitar_neck, neck_shows_lead
 from .melody_tab import tab_notes
 from .models import ChordTrack, LyricLine, current_chord_at
 from .render import (
@@ -471,6 +471,9 @@ def assemble_video(
     # notes; the chord bar and lyrics move up (render.WITH_NECK). No strip, no neck.
     neck = tab_strip and show_guitar_neck
     layout = WITH_NECK if neck else tab_strip
+    # While sung the neck shows the chord being played, in a solo the solo's notes (owner, 2026-12-17: "Show the
+    # chord"), so it only ever gets the strip's lead notes.
+    neck_notes = [n for n in strip_notes if n.part == "lead"]
 
     # Chord names over the lyric words (owner, 2026-12-13): only when the song has a real chord to print -- a
     # chordless song keeps its lyrics where they were.
@@ -545,9 +548,12 @@ def assemble_video(
                                    frame_size=frame_size, accent_color=accent_color, panel_color=panel_color,
                                    slim=neck)
         if neck:
-            frame = draw_guitar_neck(frame, strip_notes, T - countdown_duration, font_path, key=chord_track.key,
+            playing = current.label if current is not None and current.label not in ("N", "X") else None
+            neck_chord = None if neck_shows_lead(strip_sections, T - countdown_duration) else playing
+            frame = draw_guitar_neck(frame, neck_notes, T - countdown_duration, font_path, key=chord_track.key,
                                      capo=capo or 0, prefer_flats=prefer_flats, frame_size=frame_size,
-                                     accent_color=accent_color, panel_color=panel_color)
+                                     accent_color=accent_color, panel_color=panel_color, chord=neck_chord,
+                                     chord_color=lyric_chord_color)
         note = support_note(T)
         if note.place in ("start", "end"):
             frame = draw_support_note(

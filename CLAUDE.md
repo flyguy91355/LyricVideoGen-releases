@@ -183,7 +183,7 @@ the flagged backlog (below). Specs/plans live in `docs/superpowers/`. History: `
      `countdown_beat_count`, 4-16 beats) over the song's FIRST FRAME (scene at 0, real image,
      `_first_available_image_key()`; chord bar/chart at the first non-N chord), `render.draw_countdown()`;
      `make_frame(T)`: song_t = T - countdown.
-   - Like/Subscribe (`render.draw_like_subscribe`, `like_subscribe_state`): a cursor clicks Subscribe, bell rings;
+   - Like/Subscribe (`render.draw_like_subscribe`, `like_subscribe_state`):
      count-in and last `like_subscribe_lead_seconds` (10).
    - Lyrics wrap at commas, else by word (`_split_line_into_rows`), never shrunk (`_rows_and_block_height`).
      `_in_a_line()` (`_plausible_sung_intervals()`): past a line's plausible end the next shows unsung (blank
@@ -199,8 +199,9 @@ the flagged backlog (below). Specs/plans live in `docs/superpowers/`. History: `
      chord bar 0.575-0.80h, lyrics/count-in/notes at 0.42h (`tab_strip=`). Sung melody (Basic Pitch; per line, only
      notes pYIN agrees on; a line: >=85% <1.5 st off: slides pass); gaps >=4 s: lead (`htdemucs_6s`,
      `lead_section_passes`). Cached: `melody_tab.json` (EASY: its song's, capo frets). Fail: no strip.
-     **Neck** (`guitar_neck.py`, spec 12-17, `show_guitar_neck`): frets 0-15 over a `slim=` strip, lights its notes;
-     dots: key notes only (EASY: shape key, capo = nut); `render.WITH_NECK`: bar 0.565-0.725h, lyrics 0.415h.
+     **Neck** (`guitar_neck.py`, spec 12-17, `show_guitar_neck`): frets 0-15 over a `slim=` strip; a solo: its
+     notes (`neck_shows_lead`), else NOW's chord shape; dots: key notes (EASY: shape key, capo = nut);
+     `WITH_NECK`: bar 0.565-0.725h, lyrics 0.415h.
    - Support note (`draw_support_note`): `support_overlay_text` (blank = off) + `_subtext`, under the count-in
      box till lyrics show (<=15 s), centered after the last (`lyric_screen_window`); a gap <5 s: corner label
      (`draw_support_overlay`), last `support_overlay_lead_seconds`. `support_description_text`: description

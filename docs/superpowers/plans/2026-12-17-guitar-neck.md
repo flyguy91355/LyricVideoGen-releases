@@ -271,3 +271,21 @@ def test_assemble_video_accepts_every_render_kwarg(...):
   and .gitignore, which aren't ours. Then push `origin main`.
 - [ ] **Step 5: Cut the release:** take the next tag from `git ls-remote --tags https://github.com/flyguy91355/LyricVideoGen-releases.git`,
   write owner-facing notes, then run `scripts/cut_release.sh <tag> <notes>`. Check the release exists.
+
+### Task 7: Chords while sung (owner's pick after v2.0.140; spec section "Chords while sung")
+
+**Files:** `lyricvideo/guitar_neck.py`, `lyricvideo/assemble.py`, `lyricvideo/settings_preview.py`, their tests.
+
+**Interfaces:**
+- Produces: `guitar_neck.neck_shows_lead(sections, t: float) -> bool` (True only inside a lead section; the count-in,
+  t < 0, is judged at t = 0) and `draw_guitar_neck(..., chord: str | None = None,
+  chord_color=LYRIC_CHORD_COLOR)` (draws `chord`'s shape, then `notes`).
+- assemble: the neck always gets the strip's LEAD notes only; `chord` = the label `current_chord_at(chord_track,
+  chord_t)` (N/X -> None) unless `neck_shows_lead(strip_sections, song_t)`.
+
+- [ ] Tests first: C lights A3, D2, G0, B1, e0 in the chord colour and covers the low E's key dot with "×"; G#m
+  (base fret 4) lights E4 and A6; "N" and an unknown label draw nothing; `neck_shows_lead` for count-in, lead, melody
+  and gaps; assemble passes chord=label in a melody section, None in a lead section, lead notes only; the preview's neck
+  band shows the chord colour.
+- [ ] Implement, run the touched tests, then the full suite; real frames (Wonderful Tonight sung + solo, La Isla
+  Bonita EASY); CLAUDE.md line; commit, push, release.
