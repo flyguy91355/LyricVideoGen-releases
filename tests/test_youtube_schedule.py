@@ -1308,3 +1308,52 @@ def test_schedule_upload_still_uploads_when_the_gear_list_is_broken(tmp_path, mo
 
     assert schedule_upload(client, _FakeAnthropicClient(), work_dir, settings) == "vid999"
     assert client._videos.insert_kwargs["body"]["snippet"]["description"] == "A great song."
+
+
+# --- one video a day, every 3rd day one of our AI songs (owner, 2026-12-25) ---------------------------------------------
+
+from lyricvideo.youtube_schedule import is_ai_day, next_slot_for  # noqa: E402
+
+_ROTATION = SimpleNamespace(youtube_upload_times="09:00", youtube_ai_upload_times="12:30", youtube_ai_every_days=3)
+
+
+def _dec(day, hour=9, minute=0):
+    return datetime(2026, 12, day, hour, minute).astimezone()
+
+
+def _fill(ai_flags, claims=(), now=None):
+    claims, out = list(claims), []
+    for ai in ai_flags:
+        slot = next_slot_for(now or _dec(25, 20), claims, _ROTATION, ai)
+        claims.append(slot)
+        out.append(slot)
+    return out
+
+
+def test_rotation_publishes_one_video_a_day_with_every_third_an_ai_song():
+    assert _fill([False, False, False, False]) == [_dec(26), _dec(28), _dec(29), _dec(31)]
+    assert _fill([True, True]) == [_dec(27, 12, 30), _dec(30, 12, 30)]
+    slots = _fill([False, True, False, True, False, False])
+    assert len({s.date() for s in slots}) == 6
+
+
+def test_rotation_never_adds_a_second_video_to_a_day_that_has_one():
+    assert _fill([True], claims=[_dec(27)]) == [_dec(30, 12, 30)]                 # a band video already sits on the AI day
+    assert _fill([True], claims=[_dec(27)], now=_dec(27, 11)) == [_dec(30, 12, 30)]     # ...and has already published
+    assert _fill([False], claims=[_dec(26, 16)]) == [_dec(28)]                    # left over from the old times
+
+
+def test_rotation_is_continuous_across_the_new_year_and_off_below_two():
+    assert [d for d in range(1, 10) if is_ai_day(datetime(2027, 1, d).date(), 3)] == [2, 5, 8]
+    for off in (0, 1):
+        settings = SimpleNamespace(youtube_upload_times="09:00", youtube_ai_upload_times="12:30", youtube_ai_every_days=off)
+        assert next_slot_for(_dec(25, 20), [_dec(26)], settings, True) == _dec(26, 12, 30)
+
+
+def test_schedule_upload_uses_the_rotation(tmp_path):
+    work_dir = _make_song_work_dir(tmp_path)
+    settings = SimpleNamespace(youtube_privacy="public", youtube_category_id="10", youtube_made_for_kids=False, **vars(_ROTATION))
+    client = _FakeYoutubeClient(video_id="vid123")
+    schedule_upload(client, _FakeAnthropicClient(), work_dir, settings, now=_dec(26, 10).astimezone(timezone.utc))
+    publish_at = datetime.fromisoformat(client._videos.insert_kwargs["body"]["status"]["publishAt"].replace("Z", "+00:00"))
+    assert publish_at == _dec(28)

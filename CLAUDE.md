@@ -2,9 +2,8 @@
 
 Generates synced lyric+chord "play along" videos from nothing but an audio file:
 karaoke-style scrolling lyrics (forced-aligned to the real vocal stem) and a
-NOW/NEXT/timeline chord bar (chords detected from the audio, never a
-chord sheet) composited over AI-generated Ken-Burns backgrounds that change
-per lyric line -- and per chord during instrumental gaps. `deep_review/` retries
+NOW/NEXT/timeline chord bar (chords detected from the audio) over AI-generated Ken-Burns backgrounds changing
+per lyric line and per instrumental chord. `deep_review/` retries
 the flagged backlog (below). Specs/plans live in `docs/superpowers/`. History: `docs/CLAUDE_HISTORY.md`.
 
 ## Running it
@@ -337,7 +336,7 @@ Public -> uploaded Private with a future `publishAt`: `compute_next_publish_slot
 schedule (`reserved_publish_datetimes()`: uploads list + our youtube_state ids: it misses some; one claim
 per video), each slot localized on its date (DST),
 at `Settings.youtube_upload_times` (AI songs: `youtube_ai_upload_times`, own claims by time of day,
-`publish_lane`; blank = shared), capped by `youtube_max_uploads_per_day`; quota/
+`publish_lane`; blank = shared; `youtube_ai_every_days` N: every Nth day is AI only, `next_slot_for`), capped by `youtube_max_uploads_per_day`; quota/
 `uploadLimitExceeded` cools down `youtube_quota_retry_hours`. Unlisted/Private: at once.
 Gear links (`gear_links.py`): Amazon list `~/.playalongvideoproduction/gear_links.json` (none = off);
 <=5 per video, new `kind` first, least-shown, kept (`gear_links_picked.json`); song_info `gear_group`; after the key note.

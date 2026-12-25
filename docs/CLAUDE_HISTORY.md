@@ -5480,3 +5480,10 @@ DLLs on PATH (torchcodec) -- an environment requirement, not a code one.
   along "evening"); N.C. never printed, a repeat printed once, labels kept 10 px apart. Every lyric row keeps its
   chord row (lines never jump); a chordless song gets none. Only 80 of 31,213 real lines wrap.
 - CLAUDE.md: render/GUI-list/comment bullets tightened again to fit (Remove's "files untouched" kept).
+
+## 2026-12-25 — One video a day, every third day an AI song
+
+- Owner: "publish just 1 song a day, every 3rd day will be an ai song". New `Settings.youtube_ai_every_days` (0 = off, the
+  old separate daily times). `next_slot_for`: with N, days counted from a fixed AI day (2026-12-27) belong to AI songs, the
+  rest to band songs, and any video on a day (either kind, any time) uses that day up. An AI day with no cleared AI song
+  stays empty rather than taking a band video, so a song cleared later can still use it.

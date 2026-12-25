@@ -34,7 +34,7 @@ import logging
 import re
 import sys
 import threading
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
 
@@ -104,6 +104,35 @@ def publish_lane(
     return [d for d in claimed if not in_lane(d)], [t for t in regular if (t.hour, t.minute) not in lane] or regular
 
 
+# A fixed AI day the rotation is counted from, so every upload agrees on which days are AI days.
+_AI_DAY_ANCHOR = date(2026, 12, 27)
+
+
+def ai_day_interval(settings) -> int:
+    """Settings.youtube_ai_every_days as a usable interval: 0 (off) unless it is 2 or more."""
+    every = int(getattr(settings, "youtube_ai_every_days", 0) or 0)
+    return every if every >= 2 else 0
+
+
+def is_ai_day(day: date, every: int) -> bool:
+    return (day - _AI_DAY_ANCHOR).days % every == 0
+
+
+def next_slot_for(now: datetime, claimed: list[datetime], settings, ai_song: bool, tz=None) -> datetime:
+    """The publish slot for a new upload. With Settings.youtube_ai_every_days = N (owner, 2026-12-25: "publish just 1 song
+    a day, every 3rd day will be an ai song"), every Nth day belongs to our own AI songs and the others to everything else;
+    a video of either kind already on a day uses up that day. An AI day with no AI song ready stays open for one.
+    0: the separate daily times of publish_lane."""
+    lane_claims, times = publish_lane(claimed, settings, ai_song, tz)
+    every = ai_day_interval(settings)
+    if not every:
+        return compute_next_publish_slot(now, lane_claims, times, tz)
+    other_times = publish_lane(claimed, settings, not ai_song, tz)[1]
+    return compute_next_publish_slot(
+        now, claimed, times, tz, day_allowed=lambda day: is_ai_day(day, every) == ai_song, also_slots=other_times,
+    )
+
+
 def format_upload_times(times: list[time]) -> str:
     return ",".join(f"{t.hour:02d}:{t.minute:02d}" for t in sorted(times))
 
@@ -167,6 +196,7 @@ def _slot_datetime(day: date, slot: time, aware: bool, tz) -> datetime:
 
 def compute_next_publish_slot(
     now: datetime, claimed_datetimes: Iterable[datetime], upload_times: list[time], tz=None,
+    day_allowed: Callable[[date], bool] | None = None, also_slots: Iterable[time] = (),
 ) -> datetime:
     """The next publish time to reserve for a newly-scheduled video --
     fills gaps in the channel's real, live schedule rather than only ever
@@ -195,11 +225,13 @@ def compute_next_publish_slot(
     `claimed_datetimes` holds one entry per video (a list; several videos at
     the same moment each count). `tz` is the zone slots are meant in -- None
     (the app's normal case) is this machine's own zone; tests pass a
-    ZoneInfo so daylight-saving behavior is checked on any machine."""
+    ZoneInfo so daylight-saving behavior is checked on any machine.
+    `day_allowed` limits the days considered; `also_slots` are times other videos are scheduled at, so one of those
+    already published today still counts against today."""
     aware = now.tzinfo is not None
     local_now = now.astimezone(tz) if aware else now
     sorted_times = sorted(upload_times)
-    slot_minutes = {(t.hour, t.minute) for t in sorted_times}
+    slot_minutes = {(t.hour, t.minute) for t in [*sorted_times, *also_slots]}
     claimed_by_date: dict = {}
     for d in claimed_datetimes:
         if d.tzinfo is not None:
@@ -219,7 +251,7 @@ def compute_next_publish_slot(
         # manual upload, or a leftover from before the owner changed their
         # configured times) still counts against that day's capacity,
         # even though it won't exact-match any configured time below.
-        if len(day_claims) < len(sorted_times):
+        if len(day_claims) < len(sorted_times) and (day_allowed is None or day_allowed(candidate_date)):
             for t in sorted_times:
                 if (t.hour, t.minute) in day_claims:
                     continue  # exact slot already taken -- try the next one
@@ -592,8 +624,7 @@ def _schedule_upload_locked(youtube_client, anthropic_client, work_dir: Path, se
     if settings.youtube_privacy == "public":
         work_root = work_dir.parent.parent if work_dir.name == EASY_CHORD_SUBDIR else work_dir.parent
         known = [state.video_id for _slug, _path, state in uploaded_song_dirs(work_root)]
-        claims, times = publish_lane(reserved_publish_datetimes(youtube_client, known), settings, ai_song)
-        slot = compute_next_publish_slot(now, claims, times)
+        slot = next_slot_for(now, reserved_publish_datetimes(youtube_client, known), settings, ai_song)
         video_id = upload_video(
             youtube_client, video_path, title, description, tags,
             privacy="private", publish_at=slot,

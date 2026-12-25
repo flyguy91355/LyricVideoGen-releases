@@ -42,7 +42,7 @@ _INT_FIELDS = {
     "fps", "crf", "countdown_beats", "lyric_size", "chord_now_size", "chord_next_size", "panel_alpha",
     "chord_legend_size", "chord_diagram_panel_alpha", "youtube_uploads_per_day",
     "youtube_max_uploads_per_day", "youtube_quota_retry_hours", "support_overlay_size", "timing_pass_percent",
-    "scheduled_songs_per_day",
+    "scheduled_songs_per_day", "youtube_ai_every_days",
 }
 
 _YOUTUBE_CATEGORY_IDS = {"Howto & Style": "26", "Education": "27", "Music": "10"}
@@ -585,6 +585,8 @@ class SettingsPanel(ctk.CTkScrollableFrame):
             "youtube_uploads_per_day", "Real-band videos published per day", 1, 10, 9, lambda v: f"{int(v)}/day",
             on_value_change=self._regenerate_upload_times,
         )
+        self._slider("youtube_ai_every_days", "AI song every N days", 0, 7, 7,
+                     lambda v: "off" if int(v) < 2 else f"every {int(v)} days")
         self._slider("youtube_max_uploads_per_day", "Upload limit per day (all videos)", 1, 10, 9, lambda v: f"{int(v)}/day")
         self._slider("youtube_quota_retry_hours", "Retry wait after quota exceeded", 1, 48, 47,
                      lambda v: f"{int(v)}h")

@@ -149,6 +149,8 @@ class Settings:
                                               # time; must match the default above (test_settings.py)
     youtube_ai_upload_times: str = "12:30"   # owner, 2026-10-31: our own AI songs publish at these times only, real songs
                                               # keep youtube_upload_times (2 real + 1 AI a day); blank = AI songs share them
+    youtube_ai_every_days: int = 0           # owner, 2026-12-25: every Nth day publishes one of our AI songs INSTEAD of a
+                                              # real-band video (3 = band, band, AI); 0 = AI songs have their own time daily
     youtube_max_uploads_per_day: int = 7     # panel label "Upload limit per day (all videos)" -- (2026-09-18) a real enforced ceiling on raw
                                               # upload_video() calls per calendar day, to protect against
                                               # exhausting YouTube's daily quota -- see gui.py's
