@@ -894,3 +894,11 @@ def test_the_engagement_comment_of_an_ai_song_made_elsewhere_is_drafted_knowing_
     [comment] = comments
     assert comment.draft_text == "What are you playing along on?"
     assert any("This song is AI-generated" in p and "COMMENT:" in p for p in prompts)
+
+
+def test_the_chord_count_playlists_count_simple_chords(tmp_path):
+    work_dir = _make_work_dir(tmp_path, "Nobody", key="G major", chords=["G", "G/B", "C", "Csus2", "D", "D5"])
+    from lyricvideo.models import load_song
+    song = load_song(work_dir / "lyrics_timed.json")
+    from lyricvideo.youtube_playlists import _CHORD_COUNT_PLAYLISTS, wanted_easy_like_playlists
+    assert _CHORD_COUNT_PLAYLISTS[3][0] in wanted_easy_like_playlists(work_dir, song)

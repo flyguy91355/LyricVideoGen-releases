@@ -58,6 +58,16 @@ class Settings:
     show_lyric_chords: bool = True  # chord names over the lyric words (owner, 2026-12-13)
     lyric_chord_color: str = "#ffd23f"  # their colour: yellow
     show_melody_tab: bool = True  # the scrolling melody tab strip along the bottom (melody_tab.py; owner, 2026-12-13)
+    show_play_screen: bool = True  # one scrolling screen, one NOW line (play_screen.py; owner, 2026-12-26); off = the old bar
+    # Its rows (owner, 2026-12-28: "it seems so cluttered"; "i like it better without the melody"): one guitar tab. The two
+    # show_ boxes for the melody tab and the neck above belong to the old screen only.
+    show_guitar_tab: bool = True   # what the guitar plays, through the whole song (guitar_part.py)
+    show_bass_tab: bool = False    # the bass line (bass_part.py): for a video of its own
+    show_melody_row: bool = False  # the sung melody (sung_melody.py)
+    show_neck_row: bool = False    # the guitar neck
+    play_lyric_size: int = 70      # its lyrics have the space above the rows to themselves
+    hold_without_tabs: bool = True  # a new song waits before its pictures until its printed tabs are there and fit (song_tabs.py; owner, 2027-01-01)
+    show_strum_pattern: bool = True  # strum arrows under the chords of the play-along screen (strum_pattern.py; owner, 2026-12-25)
     show_guitar_neck: bool = True  # the guitar neck above the melody tab (guitar_neck.py; owner, 2026-12-17)
 
     # --- Image pacing (layout.py / assemble.py) ---------------------------
@@ -108,6 +118,7 @@ class Settings:
     min_chord_seconds: float = 0.5
 
     # --- EASY CHORD capo videos (pipeline.build_capo_variant) -------------
+    generate_bass_videos: bool = False          # owner, 2026-12-28: also a video for bass players (bass_video.py)
     generate_easy_chord_versions: bool = False  # owner, 2026-09-23: when on, every future Generate/Redo/
                                                  # Batch run that lands in a hard key also builds a
                                                  # `<slug>-capo` EASY CHORD variant -- no extra AI/Replicate
@@ -151,6 +162,7 @@ class Settings:
                                               # keep youtube_upload_times (2 real + 1 AI a day); blank = AI songs share them
     youtube_ai_every_days: int = 0           # owner, 2026-12-25: every Nth day publishes one of our AI songs INSTEAD of a
                                               # real-band video (3 = band, band, AI); 0 = AI songs have their own time daily
+    youtube_version_upload_times: str = "12:00,15:00"     # owner, 2027-01-01: a song's bass and EASY videos publish on its own day, at these
     youtube_max_uploads_per_day: int = 7     # panel label "Upload limit per day (all videos)" -- (2026-09-18) a real enforced ceiling on raw
                                               # upload_video() calls per calendar day, to protect against
                                               # exhausting YouTube's daily quota -- see gui.py's
@@ -197,6 +209,13 @@ class Settings:
             "chord_diagram_panel_alpha": self.chord_diagram_panel_alpha,
             "show_lyric_chords": self.show_lyric_chords,
             "show_guitar_neck": self.show_guitar_neck,
+            "show_play_screen": self.show_play_screen,
+            "show_strum_pattern": self.show_strum_pattern,
+            "show_guitar_tab": self.show_guitar_tab,
+            "show_bass_tab": self.show_bass_tab,
+            "show_melody_row": self.show_melody_row,
+            "show_neck_row": self.show_neck_row,
+            "play_lyric_size": self.play_lyric_size,
             "prefer_flats": self.prefer_flats,           # the neck's note letters are spelled like the chords
             "lyric_chord_color": hex_to_rgb(self.lyric_chord_color),
             "min_hold_seconds": self.image_min_hold_seconds,

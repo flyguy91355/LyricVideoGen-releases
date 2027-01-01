@@ -1,4 +1,5 @@
 import numpy as np
+import pytest
 
 from lyricvideo.chord_theory import (
     TRIADS,
@@ -9,12 +10,17 @@ from lyricvideo.chord_theory import (
     key_name,
     key_uses_flats,
     load_easy_chord_capo_marker,
+    capo_track_matches,
+    chord_bass,
+    merge_equal_neighbours,
     parse_chord_label,
+    simple_label,
     save_easy_chord_capo_marker,
     spell,
     transpose_chord_label,
     transpose_chord_track,
 )
+from lyricvideo.key_estimate import respell_chord_track
 from lyricvideo.models import ChordEvent, ChordTrack
 
 
@@ -238,6 +244,9 @@ def test_spell_in_key_keeps_the_keys_own_letters():
     assert spell_in_key(10, "maj", 0, "major") == "Bb"        # bVII of C major
     assert spell_in_key(3, "maj", 0, "major") == "Eb"         # bIII of C major
     assert spell_in_key(6, "min", 0, "major") == "F#m"        # #iv of C major
+    assert spell_in_key(1, "min", 0, "major") == "C#m"        # the raised first step, as in Something's bridge
+    assert spell_in_key(8, "min", 0, "major") == "G#m" and spell_in_key(8, "maj", 0, "major") == "Ab"
+    assert spell_in_key(1, "maj", 0, "major") == "Db" and spell_in_key(10, "min", 9, "minor") == "Bbm"
     assert spell_in_key(8, "maj", 9, "minor") == "G#"         # raised 7th of A minor
     assert spell_in_key(1, "maj", 2, "minor") == "C#"         # raised 7th of D minor
     assert spell_in_key(5, "maj", 6, "major") == "F"          # E# in F# major has no chord diagram: F
@@ -295,3 +304,35 @@ def test_a_c_shape_easy_version_spells_a_borrowed_bvii_as_bb():
                           key="Db major", bpm=90.0)
     assert capo_and_shape_key("Db major") == (1, "C")
     assert [e.label for e in transpose_chord_track(original, 1, "C").events] == ["C", "Bb", "G"]
+
+
+# --- sus, diminished, power and slash chords (2026-12-27, accurate chords) ---
+
+@pytest.mark.parametrize("label,parsed,bass,simple", [
+    ("Dsus4", (2, "sus4"), None, "D"), ("Asus2", (9, "sus2"), None, "A"),
+    ("Bdim", (11, "dim"), None, "Bm"), ("E5", (4, "5"), None, "E"),
+    ("D/F#", (2, "maj"), 6, "D"), ("Am7/G", (9, "min7"), 7, "Am7"),
+    ("Bbm/Db", (10, "min"), 1, "Bbm"), ("N", None, None, "N"), ("D/H", None, None, "D/H"),
+    ("D/", None, None, "D/"), ("Dsus4/G", (2, "sus4"), 7, "D")])
+def test_new_names(label, parsed, bass, simple):
+    assert (parse_chord_label(label), chord_bass(label), simple_label(label)) == (parsed, bass, simple)
+
+
+def test_slash_chords_move_and_respell_with_their_bass():
+    assert transpose_chord_label("D/F#", 2, "C") == "C/E"
+    assert transpose_chord_label("D/F#", 2) == "C/E"
+    t = ChordTrack([ChordEvent(0, 1, "D#/G"), ChordEvent(1, 2, "A#sus4")])
+    assert [e.label for e in respell_chord_track(t, "Eb major").events] == ["Eb/G", "Bbsus4"]
+
+
+def test_capo_proof_checks_the_bass():
+    a = ChordTrack([ChordEvent(0, 1, "D/F#")])
+    assert capo_track_matches(a, ChordTrack([ChordEvent(0, 1, "C/E")]), 2)
+    assert not capo_track_matches(a, ChordTrack([ChordEvent(0, 1, "C")]), 2)
+
+
+def test_equal_neighbours_are_shown_as_one_chord():
+    t = ChordTrack([ChordEvent(0, 1, "D"), ChordEvent(1, 2, "D"), ChordEvent(2, 3, "G"), ChordEvent(4, 5, "G")], key="D major", bpm=90)
+    out = merge_equal_neighbours(t)
+    assert [(e.start, e.end, e.label) for e in out.events] == [(0, 2, "D"), (2, 3, "G"), (4, 5, "G")]
+    assert (out.key, out.bpm, len(t.events)) == ("D major", 90, 4)

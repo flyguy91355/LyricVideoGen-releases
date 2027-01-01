@@ -1,14 +1,12 @@
 # PlayAlongVideoProduction
 
-Generates synced lyric+chord "play along" videos from nothing but an audio file:
-karaoke-style scrolling lyrics (forced-aligned to the real vocal stem) and a
-NOW/NEXT/timeline chord bar (chords detected from the audio) over AI-generated Ken-Burns backgrounds changing
-per lyric line and per instrumental chord. `deep_review/` retries
+Generates synced lyric+chord "play along" videos from an audio file: karaoke lyrics (forced-aligned to the vocal
+stem) and a NOW/NEXT/timeline chord bar over AI-generated Ken-Burns backgrounds. `deep_review/` retries
 the flagged backlog (below). Specs/plans live in `docs/superpowers/`. History: `docs/CLAUDE_HISTORY.md`.
 
 ## Running it
 
-- **Linux and Windows.** Launchers `run_playalongvideoproduction.sh`/`.bat` call the venv's own `python`, never
+- Linux and Windows: launchers `run_playalongvideoproduction.sh`/`.bat` call the venv's own `python`, never
   `source .venv/bin/activate`; `venv.py`'s `venv_python()` resolves `.venv/bin/python` vs
   `.venv/Scripts/python.exe` -- read every `.venv/bin/python` so.
 - **GUI** (`gui.py`, CustomTkinter): pick an audio file -- title/artist/lyrics are
@@ -18,8 +16,7 @@ the flagged backlog (below). Specs/plans live in `docs/superpowers/`. History: `
   name until identify finishes.
   - Startup is lazy: `import lyricvideo.gui` loads none of torch, torchaudio, moviepy, anthropic,
     googleapiclient, tensorflow, crema (`_LazyAnthropic`, `_load_moviepy`).
-  - Quit: X and Relaunch Now ask first (`_confirm_quit_if_busy`) while a Generate/Redo/Batch, an upload or an Apply
-    Update runs. `_run_worker` keeps `run_in_progress.json` (`run_resume.py`): a song cut off is
+  - Quit: X and Relaunch Now ask first (`_confirm_quit_if_busy`) while anything runs. `_run_worker` keeps `run_in_progress.json` (`run_resume.py`): a song cut off is
     offered at launch from its step (`_offer_unfinished_song`). `_shut_down` withdraws, then destroys; `_closing`
     stops new scans.
   - Work folders (`batch.work_dir_for`, `holds_other_recording(folder, artist, audio_path=None)`): a folder holding
@@ -31,7 +28,7 @@ the flagged backlog (below). Specs/plans live in `docs/superpowers/`. History: `
   - **Batch: Process a Folder** (`batch.py`): every audio file in a folder, in turn. One prompt: Yes = skip done songs
     / No = regenerate all (each backed up like Redo) / Cancel (Esc, X). An erroring file is logged and skipped. In one
     Batch a folder already given to the SAME known artist's file is shared (made/uploaded once); any other
-    artist gets its own folder as above. Existing stems -> `BatchItem.resume_stage="fetch_lyrics"`. `release_memory()`
+    artist gets its own folder as above. `release_memory()`
     after every song. Stop after this song (`_batch_stop`): no next song starts. The folder
     path is never `.strip()`'d (`resolve_existing_folder()`); the last folder lives in its own JSON
     (`load_last_batch_folder`/`save_last_batch_folder`) -- not a Settings field: `SettingsPanel.collect()` replaces
@@ -52,20 +49,20 @@ the flagged backlog (below). Specs/plans live in `docs/superpowers/`. History: `
 1. **identify** (`identify.py`) -- title/artist/duration from tags, the filename, then (artist unknown) lrclib-artist
    consensus + MusicBrainz-by-duration; written atomically to `song_info.json`, with `artists` (MusicBrainz's credited
    names) on a fresh identify. An MP3 with no Xing/VBRI header is measured by decoding (`decoded_duration`). Tag and
-   MusicBrainz titles use `text_clean.strip_title_noise` (a leading number is kept: "19-2000"); filename titles use
+   MusicBrainz titles use `text_clean.strip_title_noise` (a leading number is kept: "19-2000"); for filename titles
    `clean_title` strips only a leading-zero or 1-2 digit "N. "/"N) " track number ("747 - Song" keeps it).
    `--title` overrides display/filename only (never artist or lyrics search). A resume past identify re-runs it when song_info.json is missing,
    unreadable or has no title.
 2. **separate** (`separate.py`) -- Demucs two-stem split on `compute_device()`: `cuda` only when torch sees a GPU AND
-   its build has kernels for that compute capability (`cuda_build_supports_device()`), else `cpu`, logged;
-   `LYRICVIDEO_DEVICE=cpu|cuda` overrides; an auto-picked GPU failure retries once on CPU. Output
-   `work_dir/htdemucs/<audio_stem>/{vocals,no_vocals}.wav` is what `--stage` resumes from; missing stems re-run
-   Demucs; its output relays through `sys.stdout` (`_run_demucs`). Stems >3% shorter than song_info's duration are
+   its build fits the GPU (`cuda_build_supports_device()`), else `cpu`;
+   `LYRICVIDEO_DEVICE` overrides; a GPU failure retries on CPU. Output
+   `work_dir/htdemucs/<audio_stem>/{vocals,no_vocals}.wav` is what `--stage` resumes from.
+   **Stems are removed after each finished video** (`stems.clean_up_after_song`; kept if held, failed or the audio is gone);
+   read them only through `stems.stem_for` (makes missing ones again), never `htdemucs/` directly. Stems >3% shorter than song_info's duration are
    truncated -- except that for an MP3 with no Xing/VBRI/LAME header a
    `decoded_duration` agreeing with the stems within max(3 s, 3%) accepts them and corrects song_info
-   (`_stems_are_complete`). A run starting at align or earlier refreshes work_dir's audio copy (atomically) when the
-   source was replaced (other size, or other bytes with a new mtime), deleting old stems and transcript.json; a resume
-   past align keeps its audio. Redo reads the copy, so Generate from a replaced file.
+   (`_stems_are_complete`). A run from align or earlier refreshes work_dir's audio copy when the source
+   was replaced, deleting old stems and transcript.json. Redo reads the copy, so Generate from a replaced file.
 3. **fetch_lyrics** (`fetch_lyrics.py`, `lyric_audio_match.py`, `transcribe.py`) --
    `fetch_lyric_lines_verified()` tries each source (sidecar `.lrc`/`.txt` beside the audio copy; lrclib
    edition vote, `vocal_onset.py` tie-breaks; each `syncedlyrics` provider) until one passes, into
@@ -83,8 +80,7 @@ the flagged backlog (below). Specs/plans live in `docs/superpowers/`. History: `
    least-bad match flagged (no auto-upload). Claude then JUDGES unmatched stretches (`lyric_arbiter.py`: recognizer
    failures -> accepted) only if coverage with them excused (`coverage_excusing`) stays >=70%;
    its fix (`lyric_reconcile.py`) is only SAVED as `lyrics_suggested.txt`. Whisper unavailable -> a Claude text check
-   (thinking off; unclear/blank/error = a concern). LRC timestamps discarded.
-   `python -m lyricvideo.verify_lyrics -h` re-checks finished songs: owner-typed lyrics (source "owner") are never
+   (thinking off; unclear/blank/error = a concern). `python -m lyricvideo.verify_lyrics -h` re-checks finished songs: owner-typed lyrics (source "owner") are never
    checked or held (`owner-lyrics`); `--flag` releases old holds a report-only run verified or marked owner-lyrics; a
    failing song whose only concern is the timing gate's gets the lyric reason put first. `replace_report` lists uploads.
 4. **align** -- forced word alignment (`align.py`, 75 s pieces, flat ~4 GB) against the vocal stem (length from its WAV
@@ -92,18 +88,17 @@ the flagged backlog (below). Specs/plans live in `docs/superpowers/`. History: `
    no lyrics -> clear RuntimeError). Whisper word times (`anchors.py`; words in silence dropped)
    checked against lrclib's line times (`combine_anchors`) bound each line to its own window
    (`align_words_anchored`, pad capped at half the neighbour gap (repeated back-to-back lines never overlap),
-   9-29; blend() weighs duration). `precision.py`/`sync.py` suggest;
+   9-29; blend() takes each line from the hinted, plain or whole-song placement; a crammed line heard >2 s away moves there). `precision.py`/`sync.py` suggest;
    `timing_gate.py` alone decides (`Settings.timing_pass_percent`, default 90: % of lines within 0.5 s of Whisper's
    singing): best of whole-song/anchored/blended (`pick_by_sync`, ranked over judgeable lines; ties favor fewer
    silent lines), else the song is HELD before chords/images/render (Flagged: Render Anyway; Remove hides).
    Lists judge older songs READ-ONLY at the current bar (`timing_verdict`); only `python -m
    lyricvideo.timing_gate --hold` writes holds; `pipeline.review_concern()` = the current reason. EASY variants are
-   judged against their song's transcript (`models.original_song_dir`). Whisper mishearing/skipping a real,
-   correctly-placed line also scores "out of sync" (not in AI songs: `lyrics_certain`) -- Whisper Text (Flagged) is editable per
+   judged against their song's transcript (`models.original_song_dir`). A misheard but well-placed line also scores "out of sync" (not in AI songs: `lyrics_certain`) -- Whisper Text (Flagged) is editable per
    row; Save Corrections (`owner_whisper.py`) synthesizes heard
    words across its span, read by `corrected_heard_words()`/`_align_lyrics` (`add_corrections()`), never the placement. Anchors use a hinted listening (`lyric_hotwords()`:
    the owner's text, or a fetched candidate once verified) in
-   `transcript_hinted.json` (`load_hinted_words`); the gate grades by plain `transcript.json`. `revalidate_hotwords.py` checks for regression. `owner_verified.py` (Mark
+   `transcript_hinted.json` (`load_hinted_words`); the gate grades by plain `transcript.json`. `owner_verified.py` (Mark
    Verified, or an
    Upload Anyway the daily cap skips) overrides every check until the lyric words or their times change
    (`timing_fingerprint`). A cleared song's real % is in cleared_log's
@@ -113,9 +108,11 @@ the flagged backlog (below). Specs/plans live in `docs/superpowers/`. History: `
    `_normalize_word_for_alignment` spells numbers out ("31" -> "thirtyone", "10,000" -> "tenthousand"), folds
    accents, reads `&` as "and", else gives the `*` token. Display text is unchanged.
    `line_onsets.snap_to_vocals`: a line's first word moves up to 0.6 s EARLIER to the voice's rise out of a dip.
-5. **detect_chords** (`detect_chords.py`, `chord_theory.py`) -- `crema` (CNN/CRNN, ISC) on `no_vocals.wav`, collapsed
-   to 5 qualities by `_simplify_chord_label()` (every pumpp `3567s` quality mapped; `minmaj7` -> minor
-   triad); returns sharp labels and key "". Needs old TF/Keras/sklearn -- **`.venv` is Python 3.11**; see
+5. **detect_chords** (`accurate_chords.py`) -- four listens (`chord_listen.py`: crema + lv-chordia, mix + stem,
+   a process each), beats (`beat_grid.py`), one published chart per website (`published_chords.py`, <=30 cents; none
+   for AI songs), each lined up alone (`chord_fit.py`; off pitch: `one_key`); all vote (`chord_decide.py`); 12-bar: `blues_form.py`. Cached;
+   why: `chord_evidence.json`. Under `CONFIDENCE_FLOOR`: held and never auto-uploaded
+   (`chord_doubt.json`) until Mark Verified. Can't run -> `detect_chords.py`. Test: `scripts/score_chords.py`. Old TF/Keras/sklearn: **`.venv` is Python 3.11**; see
    `requirements.txt` pins. A resume past this stage whose song has no chords runs it (and the key settle) first;
    `gui._stage_to_resume`: no chords -> detect_chords, chords + video -> render, chords + key decision -> images.
    **Key check** (`key_decision.py`; owner: video and description MUST show the real key):
@@ -128,7 +125,7 @@ the flagged backlog (below). Specs/plans live in `docs/superpowers/`. History: `
    `easy_version_waits_on_key`, reason 'key (EASY waits)') `_settle_key_of_uploaded_song` respells and confirms without
    re-rendering, then offers Rebuild EASY version. `key_decision.json` records it. `parse_key` accepts every real
    spelling, refuses double accidentals and a capital 'M', never raises. `chord_theory.spell_in_key` spells by function: the key's own chords in its letters and
-   flats/sharps, a borrowed chord by the step it alters (D major's bVI is Bb); Cb/E# etc. become B/F, so only
+   flats/sharps, a borrowed chord by the step it alters (D's bVI is Bb; C's #i is C#m); Cb/E# etc. become B/F, so only
    `CHORD_SHAPES` names result (`respell_chord_track`, `transpose_chord_track`). `Settings.prefer_flats` ('Use flats
    in flat keys') off -> chords and the Key label use sharps ('A# major'); `key_decision.json`/`key_owner.json` always
    store the flat spelling; applied in settle_song_key, apply_saved_owner_key, settle_keys.py.
@@ -140,12 +137,12 @@ the flagged backlog (below). Specs/plans live in `docs/superpowers/`. History: `
 6. **images** (`imagery.py`) -- one Claude gist call (`summarize_song_gist`), then a Replicate image per unique lyric
    line and per instrumental caption (`layout.instrumental_image_captions()`, the same walk `build_image_timeline()`
    renders; a sliver adopts its neighbour's caption; `[Instrumental]` only for a chordless song), cached by content
-   hash. Prompts never ask for a lone or ghostly body part (`BODY_PART_RULE`); teens shown in early 20s, children only innocent (`AGE_RULE`). Instrumental pictures are filed under the chord NAME; `layout.enharmonic_instrumental_captions`/
+   hash. Prompts never ask for a lone or ghostly body part (`BODY_PART_RULE`); teens shown in early 20s, children only innocent (`AGE_RULE`). Instrumental pictures are filed under the chord's simple NAME (D/F#, Dsus4 -> D); `layout.enharmonic_instrumental_captions`/
    `fill_missing_instrumental_images` copy an existing one to a respelled or capo name (
    `_carry_respelled_chord_pictures`, before images and render: no spend). Pictures already in `images/` or
    `images_backup_*/` (decodable, not placeholders) are counted first; none missing -> no Claude client or
    `REPLICATE_API_TOKEN` needed (else a missing token is a RuntimeError). A cached placeholder or undecodable
-   file is a cache miss (writes atomic; Replicate polling rides out errors).
+   file is a cache miss.
    `get_or_generate_image` tries 3x, then reuses the song's last real image (`last_real_image`; a first image
    falls back to plain colour); `substitute_fallback_images` swaps remaining placeholders (`is_fallback_image`: one
    colour) for the nearest real one; all placeholders -> RuntimeError, nothing renders.
@@ -153,8 +150,7 @@ the flagged backlog (below). Specs/plans live in `docs/superpowers/`. History: `
    0.34 provisional: `scripts/preview_library_matches.py`): before buying, look in `~/PlayAlongVideoProductionImages/` (`image_library.py`) by local CLIP (`clip_embedder.py`;
    ~605 MB weights, `scripts/import_image_library.py` only). `LibrarySession` copies a hit into `images/`, files every purchase with its
    prompt whatever the setting, disables itself on error. No reuse (`skip_lookup`) with the setting
-   off or Redo's "Generate new images"; a moved-aside picture is never offered again
-   (`image_library_rejected.json`). `python -m lyricvideo.image_library stats`.
+   off or Redo's "Generate new images", nor of a moved-aside picture.
    **Picture check** (`picture_check.py`): each picture a video uses (EASY copies too) is judged once by
    `claude -p` on the Pro plan (no API key; opus); verdicts by content id in library.db. Bad -> `bad_images/`, out
    of the library, re-bought (3 tries), a thumbnail on it remade; can't check: held. Lettering never rejects.
@@ -163,48 +159,51 @@ the flagged backlog (below). Specs/plans live in `docs/superpowers/`. History: `
    `Settings.font_path`, via `pipeline.resolve_font` (missing -> `default_font()`, warned:
    DejaVu/Liberation/Arial Bold/Segoe UI Bold). All text via `render.load_font()` (per-thread cache: never share
    FreeType faces across threads).
-   - **Atomic output**: renders to `<name>.mp4.rendering` (temp audio `.rendering-audio.m4a` beside it), checks the
+   - Renders to `<name>.mp4.rendering` (temp audio `.rendering-audio.m4a` beside it), checks the
      picture length (`_check_rendered_video`), then `os.replace`s: a failed render keeps the previous video;
-     `.rendering*` leftovers are never listed. `rendered_stream_seconds(path)` -> (picture s, audio s) via
+     `rendered_stream_seconds(path)` -> (picture s, audio s) via
      `_frame_count_from_report()` (`frame=`, else `time=` x `fps`). libx265 gets `-pix_fmt yuv420p -tag:v hvc1`.
    - Backgrounds: `_BackgroundCache` (LRU of 4 keyed by the real file, pre-scaled). A missing key shows the nearest
-     existing picture in timeline order (previous first), else any of the song's (an undecodable one: same, warned
-     once), else the fallback colour. Swaps crossfade over `Settings.image_transition_seconds` (0.25 s, <=40%
+     existing picture in timeline order (previous first), else any of the song's, else the fallback colour. Swaps crossfade over `Settings.image_transition_seconds` (0.25 s, <=40%
      of either segment), the outgoing one frozen at its own Ken Burns progress.
-   - Overlays (legend, CAPO, Key/BPM, notes, countdown): lru_cached patches (`render.overlay_patch`/`composite_patch`),
-     cleared when a render ends.
+   - Overlays: lru_cached patches (`render.overlay_patch`), cleared when a render ends.
    - Legend: one diagram per unique chord (`pipeline.ordered_unique_chords()`), upper-left, current one highlighted.
-     `chord_shapes.py` covers 12 roots x 5 qualities (sharp and flat names) from `tombatossals/chords-db` (MIT), except
-     hand-picked Em7 022030. `chord_diagram._legend_layout()` sizes from the chord count: <=2 rows, <=0.35h including
-     its top margin, never past `Settings.chord_legend_size`; panel opacity `chord_diagram_panel_alpha` (235).
+     `chord_shapes.py`: 12 roots x 9 qualities + slash chords (`chord_bass`, `simple_label`) from
+     `tombatossals/chords-db` (MIT), hand-picked Em7, D/F#. `chord_diagram._legend_layout()` sizes it: <=2 rows, <=0.35h.
      `Settings.show_chord_legend` toggles it.
    - Count-in: `Settings.countdown_beats` (4; 0 off) beats of `60/bpm` (120 if none), AT LEAST `countdown_seconds` (4 s:
      `countdown_beat_count`, 4-16 beats) over the song's FIRST FRAME (scene at 0, real image,
      `_first_available_image_key()`; chord bar/chart at the first non-N chord), `render.draw_countdown()`;
      `make_frame(T)`: song_t = T - countdown.
-   - Like/Subscribe (`render.draw_like_subscribe`, `like_subscribe_state`):
-     count-in and last `like_subscribe_lead_seconds` (10).
+   - Like/Subscribe: count-in and last `like_subscribe_lead_seconds` (10).
    - Lyrics wrap at commas, else by word (`_split_line_into_rows`), never shrunk (`_rows_and_block_height`).
      `_in_a_line()` (`_plausible_sung_intervals()`): past a line's plausible end the next shows unsung (blank
      after the last), only `Settings.lyric_preview_lead_seconds` (3.0) ahead; `scroll_progress` uses
      `_plausible_line_end()`; a word lights at its start.
    - `layout.build_image_timeline()`: one segment per sung line; in gaps one per instrumental chord, short ones merged
-     forward to `Settings.image_min_hold_seconds` (2.0), boundaries real chord onsets; a too-short gap holds the
-     prior image; Ken Burns paces to the block.
-   - Lane labels shrink to 18 pt (`_lane_label_font`) else drop (`_lane_label_visible`). No title/artist.
+     forward to `Settings.image_min_hold_seconds` (2.0); a too-short gap holds the prior image.
    - Chord names over the words (spec 12-13, `layout.song_chord_marks`, `Settings.show_lyric_chords`): only where
      it changes (not one still playing), on the word within 0.35 s, else partway along a held word.
-   - **Melody tab** (`melody_tab.py`/`tab_strip.py`, spec 12-13, `Settings.show_melody_tab`): strip 0.815h-bottom,
-     chord bar 0.575-0.80h, lyrics/count-in/notes at 0.42h (`tab_strip=`). Sung melody (Basic Pitch; per line, only
-     notes pYIN agrees on; a line: >=85% <1.5 st off: slides pass); gaps >=4 s: lead (`htdemucs_6s`,
-     `lead_section_passes`). Cached: `melody_tab.json` (EASY: its song's, capo frets). Fail: no strip.
-     **Neck** (`guitar_neck.py`, spec 12-17, `show_guitar_neck`): frets 0-15 over a `slim=` strip; a solo: its
-     notes (`neck_shows_lead`), else NOW's chord shape; dots: key notes (EASY: shape key, capo = nut);
-     `WITH_NECK`: bar 0.565-0.725h, lyrics 0.415h.
+   - **Play screen** (`play_screen.py`, spec 12-25/12-28, `show_play_screen`; off = old bar/strip/neck): chords, strums,
+     one guitar tab; from 700/1080 (`lay_out`; `top_frac` = `tab_strip`). Off:
+     `show_melody_row`, `show_neck_row`, `show_bass_tab`. `chord_cards.py`: now + next 3. `picture_fit.py`: whole
+     picture, never stretched. Lyrics `play_lyric_size`, clear of charts and panel (`_draw_play_lyrics`).
+     `bars.py` (3, 4, 6). `time_signature.py`: a clear 4, else published.
+   - **Melody notes** (`melody_tab.py`, spec 12-13; `show_melody_tab`, `show_guitar_neck`: old screen): `sung_melody.py`
+     (Basic Pitch + pYIN); gaps >=4 s: lead (`lead_section_passes`), its slides/bends: `solo_line.py`.
+   - **Guitar row** (`guitar_part.py`, `htdemucs_6s`; off-pitch records retuned: `in_tune.py`; lead shown over
+     strums; `guitar_picked.json` names picked stretches). **Show the owner no video until guitar and bass are
+     checked note by note with SEVERAL published tabs**: `song_tabs.py`, before images: his printed PDFs in `~/PlayAlongVideoProductionTabs/<Title - Artist>/`
+     (`tab_folder.py`, `tab_pdf.py` by shape) laid on its bars by the bass; the record, free sites' versions (`tab_sites.py`; never Songsterr/UG) judge; none/misfit: held
+     (`hold_without_tabs`; `song_tabs.json`; Render Anyway reads first). By hand: `published_tab.py`; **bass** (`bass_part.py`: no_vocals.wav's lowest line; chords check it; a tab's as is): `bass_video.py` -> `<song>/bassvideo/` (`VERSION_DIRS`, like `easychords`), `generate_bass_videos`.
+     Alike: chord frets once a bar; else picked notes; a heard solo wins unless tab-checked (`Note.place`).
+     `guitar_tuning.py`; off pitch: description only.
+   - **Strum row** (`strum_pattern.py`, `show_strum_pattern`): each section's majority pattern;
+     down on the count. Match <80%: no row.
    - Support note (`draw_support_note`): `support_overlay_text` (blank = off) + `_subtext`, under the count-in
      box till lyrics show (<=15 s), centered after the last (`lyric_screen_window`); a gap <5 s: corner label
      (`draw_support_overlay`), last `support_overlay_lead_seconds`. `support_description_text`: description
-     TEMPLATE (above/`{description}`/below, `assemble_description`): description, key note, tips.
+     TEMPLATE (above/`{description}`/below): description, "with tabs" line, key note, tips.
      `scripts/update_support_description.py` re-renders into this order (bodies under `READY_CHARS`, 200).
 
 ## EASY CHORD versions
@@ -215,7 +214,7 @@ timing; chords moved to capo shapes (`capo_and_shape_key()`), spelled in the SHA
 by `capo_track_matches` (pitch classes); owner verification carried over (`carried_from`); a fresh mirror of
 `images/` with each instrumental picture copied to its capo name (`fill_missing_instrumental_images` +
 `instrumental_caption_sources`, `replace_from_sources=True`). Changed content -> old mp4 set aside (`.previous.mp4`),
-folder held (`HELD_MARKER`) until the render finishes. `draw_capo_badge()` shows CAPO N under the legend, the Key badge
+folder held (`HELD_MARKER`) until the render finishes. Only chords use the capo, the lead keeps its frets (`lead_capo`); the Key badge:
 the original key (`key_label`); `easy_chord_capo.json` backs the title/description. `easy_chord_build_problem()` says
 why nothing would build (key unsettled or already easy, no song_info title, audio gone). run_pipeline refuses a start
 at detect_chords or earlier in an `easychords` folder, takes capo from the marker, and never applies an owner key or
@@ -239,7 +238,7 @@ mp3, `.txt` sidecar, `AI_GENERATED.txt`, `ai_song.json`) -> pipeline. Band: from
 typed name (asks MusicBrainz) or Claude's. `ai_song.json` = held until Mark Verified/Upload Anyway
 (`waits_to_be_watched`); key: the asked-for one if the chords match, else the chords' if Claude reading them agrees
 `Settings.scheduled_songs_per_day` (0 off): every 20 min if idle; random voice, a `Settings.ai_song_styles` style
-(`allowed_styles`; blank = all; Style menu too), a roster band or a new one (equal odds), Claude's About
+(`allowed_styles`; blank = all; Style menu too), a roster band or a new one (equal odds), Claude's About on its own subject (`next_theme`: `THEMES`)
 (`plan_scheduled_song`); a used title is asked again (`title_key`); `scheduled_songs.json` counts the day (3 fails stop it).
 
 ## Redo an Existing Song
@@ -253,8 +252,8 @@ NOT `images_backup_*` (auto-reused). `backup_song_outputs()` first copies the vi
 
 ## GUI lists, panels and Settings
 
-- **Song lists** (Redo / Upload / Pending / EASY CHORD / Flagged): each ONE `ttk.Treeview` (`gui._SongListView`,
-  dark via `_song_list_font`; Windows 'clam') in a section starting CLOSED (never nest a `CTkScrollableFrame`).
+- **Song lists**: each ONE `ttk.Treeview` (`gui._SongListView`,
+  dark via `_song_list_font`; Windows 'clam') in a section starting CLOSED (never nest `CTkScrollableFrame`).
   One Watch / ✕ Remove pair per list acts on the highlighted row (double-click Watches); Remove hides it
   (`_drop_list_row`, no rescan; files untouched). Filled on first expand by one non-daemon scanner thread (`_start_list_load`;
   `_poll_list_results` on Tk; a generation counter drops stale results); `invalidate()` rescans an open section;
@@ -274,22 +273,21 @@ NOT `images_backup_*` (auto-reused). `backup_song_outputs()` first copies the vi
   refreshes, Approve posts the edited text, header "N waiting".
 - **Settings popup** (`_open_settings_window`): built once, then hidden/shown (`_grab_settings_dialog` retries grab_set:
   X11 needs it mapped); its confirms are parented to it (`_ask_over`, `SettingsPanel._confirm`). Closing unsaved asks
-  like Discard and reverts `self.settings` to the on-disk baseline. Its preview (`settings_preview.py`) is debounced. A moved timing pass mark refreshes the lists once, on close
-  (`_apply_pass_mark_change`). Building a `SettingsPanel` is wrapped in `_suppress_settings_save` (`load_from()` fires
-  `on_change` early).
+  like Discard and reverts `self.settings` to the on-disk baseline. A moved timing pass mark refreshes the lists once, on close
+  (`_apply_pass_mark_change`). Building a `SettingsPanel`: `_suppress_settings_save`.
 - **SettingsPanel** (`settings_panel.py`; `~/.playalongvideoproduction/settings.json`): writes disk ONLY via Save
   Settings. A field differing from `self._baseline` gets a ● and a bold+orange label; Save shows an itemized `old → new`
   confirm (a failed write: error, stays unsaved); Discard reloads the baseline. gui's `self.settings` updates live.
   Each field shows its default (`_default_text`); each slider has a box (`_parse_clamped_float`; unedited text is
   ignored; opacity boxes are percent) driven off a trace on its Tk variable, not `CTkSlider`'s `command`;
-  `on_value_change` fires only on a real change. Labels stay short (a long one broke the panel; `_add()`).
-  Font row: file name + 'Auto' (clears it). Category shows labels, stores `youtube_category_id`. "Reset to Defaults" repopulates in one on_change. `Settings.save()` is atomic
+  `on_value_change` fires only on a real change.
+  Category shows labels, stores `youtube_category_id`. "Reset to Defaults" repopulates in one on_change. `Settings.save()` is atomic
   and raises OSError; `load()`/`from_dict()` default a non-object file and any wrong-typed value (with a warning).
 
 ## Notable pinned dependency
 
 `requirements.txt` pins `moviepy>=1.0.3,<2.0` and `decorator<5.0,>=4.0.2` (moviepy 1.0.3's decorators silently
-break under decorator 5: fps resolves to `None`) -- never bump either without re-verifying rendered output.
+break under decorator 5: fps resolves to `None`); bump neither unverified.
 `.venv`'s Python 3.11 must be a real system install (`python3.11-tk`, deadsnakes), never `uv`'s standalone build:
 its Tk lacks Xft and breaks the GUI font.
 
@@ -303,23 +301,20 @@ same set (`test_update_manifest.py` keeps them in step) plus `RELEASE_MANIFEST`;
 removes allow-listed files the previous release shipped and this one does not (install-root
 `.release_manifest`, gitignored). `gui.py` checks once on launch, off Tk; a banner opens a
 modal: notes, Apply Update (confirm parented to `self._update_dialog_window`), Relaunch Now. Apply Update: refused during a render or
-upload, one at a time (`_update_apply_in_progress`); Close/X only HIDE it during an apply; `_poll_update_queue` handles each message alone, always reschedules.
+upload, one at a time (`_update_apply_in_progress`); Close/X only HIDE it during an apply.
 `self.top_frame` (banner `before=` anchor) must be `.pack()`ed. Cut a release with
 `scripts/cut_release.sh <version-tag> <notes-file>`: it exports committed `HEAD` (`git show`, not the working tree),
 re-applies `chmod +x` to `100755` paths; with `apply.py` stops a stale release reverting newer commits.
-Owner runs this checkout.
 
 ## YouTube upload + channel management
 
-Design `2026-09-10-youtube-upload-design.md`.
 `youtube_state.py`: each song's `youtube_state.json` (`video_id`, `uploaded_at`, `title`, `engagement_comment_posted`)
 beside its `lyrics_timed.json`; `uploaded_song_dirs(work_root)` / `mark_engagement_comment_posted(work_root, id)`
 include nested `<song>/easychords`. One that exists but can't be read counts as uploaded everywhere (fail closed).
 `youtube.py` wraps the Data API v3 (`upload_video`, `list_new_comments`, `post_reply`, playlists,
 `post_top_level_comment` = `commentThreads().insert`), each with an injected client (faked). `upload_video` retries a dropped connection or 5xx up to 8x on the SAME
-resumable request (`bytes */N` recovers what YouTube stored); 4xx (quota, uploadLimitExceeded, invalidTitle) raise at
-once; `is_quota_exceeded_error` also knows HTTP 403 `quotaExceeded`.
-`youtube_metadata.py`: every Claude call has thinking off and is retried; `generate_video_metadata` (description/tags)
+resumable request; 4xx raise at once; `is_quota_exceeded_error` also knows HTTP 403 `quotaExceeded`.
+`youtube_metadata.py`: every Claude call has thinking off and is retried; `generate_video_metadata` (description/tags, no albums)
 and `draft_comment_reply`/`draft_engagement_comment` RAISE rather than return blank;
 `classify_genres` gives [] not a fragment; labeled lines robust to reordering. The TITLE is never
 Claude's: `build_play_along_title()` `"{title} - {artist} - (Play Along Lyrics & Chords)"` (no artist when
@@ -340,16 +335,16 @@ at `Settings.youtube_upload_times` (AI songs: `youtube_ai_upload_times`, own cla
 `uploadLimitExceeded` cools down `youtube_quota_retry_hours`. Unlisted/Private: at once.
 Gear links (`gear_links.py`): Amazon list `~/.playalongvideoproduction/gear_links.json` (none = off);
 <=5 per video, new `kind` first, least-shown, kept (`gear_links_picked.json`); song_info `gear_group`; after the key note.
-Thumbnails (`thumbnail*.py`): `Settings.generate_thumbnails` -> `thumbnail.jpg` after render: one of the SONG'S OWN pictures (`images/`,
-Sonnet picks the best clean one, else a new one), kept as `thumbnail_bg.png`; full title left of every
-chord diagram; EASY reuses it + green "EASY CHORDS · CAPO n" badge. Set after upload (`set_thumbnail`, 50 units,
-soft-fail; channel must be phone-verified); `scripts/backfill_thumbnails.py`.
-`BANNED_ON_YOUTUBE.txt` (`banned.py`): folder skipped everywhere. `AI_GENERATED.txt`
+Thumbnails (`thumbnail*.py`): `Settings.generate_thumbnails` -> `thumbnail.jpg`: one of the SONG'S OWN pictures (`images/`,
+Sonnet picks, else new), kept as `thumbnail_bg.png`; title, its
+main chords' charts, blue-pink tag, its tab below; redrawn on any remake; a green badge says what; EASY/bass reuse it. Set after upload (`set_thumbnail`, 50 units,
+soft-fail; verified channel); `backfill_thumbnails.py`.
+`BANNED_ON_YOUTUBE.txt` (`banned.py`): skipped everywhere. `AI_GENERATED.txt`
 (`ai_generated.py`, our AI songs): description invents no band facts; N.C. over music filled (`chord_gaps`).
 `AI_MADE_BY_OTHERS.txt`: someone else's AI song (Storm in My Heart). Both (`ai_song_kind`) upload with
 `containsSyntheticMedia`; reply/engagement (+ other's description) get `_ai_song_facts` (IS AI, never
 deny it); reply/engagement: `VIDEO_CANT_BE_CHANGED` (no fix/edit/take-down/re-upload vow; 'look into it', a
-description note, 'maybe try X' are fine); replies quote the live description's notes (`_description_notes`).
+note, 'maybe try X' are fine); replies quote the live description's notes (`_description_notes`).
 `scripts/find_truncated_videos.py`: cut-short mp4s (`--set-aside`).
 `youtube_auth.py`: `connect()` (browser consent, `client_secret_*.json`) saves `youtube_token.json` (0600,
 0700 folder, refresh serialized); `load_credentials()` is `None` when not connected (never raises). Status/Connect refresh off Tk. Worker threads format an error's text BEFORE a deferred
@@ -357,8 +352,9 @@ description note, 'maybe try X' are fine); replies quote the live description's 
 **GUI uploads**: "Upload to YouTube" = a `list_rendered_songs()` list + Upload (the only path that re-sends a song,
 after "create a duplicate?"), and the "Pending YouTube Uploads" checklist (`list_pending_uploads()`: never-uploaded,
 cleared) + Upload Selected; both ignore `youtube_auto_upload`. One upload run at a time (`_UPLOAD_RUN_LOCK`): Upload /
-Upload Selected / Upload Anyway during a run or the tick's auto-retry say 'Upload already running' and are disabled
-(a Batch/tick finish never re-enables them mid-run); the tick just skips. Every pending or auto upload goes
+Upload Selected / Upload Anyway during one say 'Upload already running' and are disabled
+(after a Batch too); the tick skips. **One song a day**: a new video waits for Mark Verified (`watch_first.json`); its versions
+(`approve_versions`) go out on its day (`version_slot`). Every pending or auto upload goes
 through `_upload_within_todays_cap` (`_UPLOAD_SLOT_LOCK`: re-check state, cap,
 `schedule_upload(only_if_not_uploaded=True)`, `record_upload`); `AlreadyUploaded` is a skip.
 `_maybe_upload_to_youtube` gates auto-upload (enabled, connected, never uploaded --
@@ -383,7 +379,7 @@ False (`NEEDS_OWNER_QUESTION`: takedown/copyright/credit; None = not asked). Sen
 `record_posted_reply`, `reply_id`); Save Edit there calls `update_comment` (50 units);
 replies sent since it was last opened (`load_posted_seen_at`) show ● NEW + a count.
 **Channel organization** (spec 9-17, 11-05): after every `schedule_upload()` gui calls `youtube_playlists.
-organize_video()` (fails soft; idempotent): All, EASY/3/4, then artist playlists (only 2+ uploaded songs, EASY = same
+organize_video()` (fails soft; idempotent): All, BASS, EASY/3/4, then artist playlists (only 2+ uploaded songs, EASY = same
 song; all their videos), then genres (`classify_genres`: <=3 of fixed `GENRES`, + Rock for rock-family; cached in the
 song's song_info `genres`). EASY/3/4 and fixed-genre membership is reconciled both ways; EASY/3/4 from the real key
 (owner key > confirmed decision > saved key; easychords: its shape key). Artists: song_info `artists` else
@@ -394,7 +390,7 @@ atomic writes (`youtube_state.atomic_write_text`); an unreadable one is moved to
 paragraphs starting '📌 Song key:'/'📌 Correction' count; `apply_key_note` keeps exactly one, first.
 `scripts/backfill_channel_organization.py` (`-h`; audited keys: `key_notes_2026-09-26.json`) re-applies it;
 `scripts/reorganize_playlists.py` (plan; `--apply` once a day, resumes) applies the 11-05 rules.
-`branding/push_channel_branding.py`: banner+About; logo by hand in Customization > Profile; no 'perfect sync'.
+`branding/push_channel_branding.py`: banner+About.
 
 ## deep_review
 
@@ -415,6 +411,5 @@ read-modify-write under a lock, and a corrupt `cleared_songs.json`/`redone_songs
 .venv/bin/python -m pytest tests/ -v      # Windows: .venv/Scripts/python.exe
 ```
 
-`tests/conftest.py` gives each test a throwaway HOME/USERPROFILE, set before any import (not XDG_CACHE_HOME):
-never the real `~/.playalongvideoproduction`. Real-window tests create their root with `_new_ctk_root(ctk)`.
-Tests write only under `tmp_path`; never find real notes.
+`tests/conftest.py` gives each test a throwaway HOME/USERPROFILE before any import (not XDG_CACHE_HOME). Real-window tests create their root with `_new_ctk_root(ctk)`.
+Tests write only in `tmp_path`.

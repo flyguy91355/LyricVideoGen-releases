@@ -18,7 +18,7 @@ from lyricvideo.models import load_song, save_song
 from lyricvideo.owner_lyrics import OWNER_LYRICS_FILE, save_owner_lyrics
 from lyricvideo.owner_verified import verification
 from lyricvideo.pipeline import (
-    HeldBeforeVideo, backup_song_outputs, build_capo_variant, held_before_video, load_redo_inputs, run_pipeline, slugify,
+    CHORD_HOLD_PREFIX, TABS_HOLD_PREFIX, HeldBeforeVideo, backup_song_outputs, build_capo_variant, held_before_video, load_redo_inputs, run_pipeline, slugify,
     song_video_path,
 )
 from lyricvideo.timing_gate import check_saved_song, hold_if_timing_fails, is_gate_concern
@@ -170,6 +170,10 @@ def _review_one(
         result.action, result.passed = "skipped: waiting for Set Key", None
         return result
 
+    if diagnosis.category == Category.WAITING_FOR_CHORDS:
+        result.action, result.passed = "skipped: its chords are uncertain (Render Anyway)", None
+        return result
+
     if diagnosis.category in (Category.DAMAGED_AUDIO, Category.ALIGNMENT_ONLY, Category.UNKNOWN):
         result.action, result.passed = "skipped", False if diagnosis.category != Category.UNKNOWN else None
         return result
@@ -264,6 +268,14 @@ def _research_and_redo(
                 if passed:
                     result.action, result.passed = "lyrics fixed; waiting for Set Key", True
                     result.detail = "the lyrics and timing now pass; the video is made once you confirm the key (Set Key)"
+                    return
+            elif e.concern.startswith((CHORD_HOLD_PREFIX, TABS_HOLD_PREFIX)):
+                # Like a key hold: the chords and tabs are only looked at after the lyrics and timing passed.
+                passed, share = _recheck(work_dir, needed)
+                result.after_share = share
+                if passed:
+                    what = "its chords are uncertain" if e.concern.startswith(CHORD_HOLD_PREFIX) else "it waits for its printed tabs"
+                    result.action, result.passed = f"lyrics fixed; {what} (Render Anyway)", True
                     return
         except Exception as e:
             result.detail = f"{type(e).__name__}: {e}"
@@ -363,7 +375,7 @@ def _update_marker(needs_human_dir: Path, result: SongResult) -> None:
     if result.category == CAPO_VARIANT_CATEGORY:
         return
     try:
-        if result.passed or result.category == Category.WAITING_FOR_KEY.value:
+        if result.passed or result.category in (Category.WAITING_FOR_KEY.value, Category.WAITING_FOR_CHORDS.value):
             clear_marker(needs_human_dir, result.slug)
         else:
             write_marker(needs_human_dir, result)

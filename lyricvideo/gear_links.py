@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from .models import atomic_write_text
+from .models import VERSION_DIRS, atomic_write_text
 
 CREDENTIALS_DIR = Path.home() / ".playalongvideoproduction"
 GEAR_LINKS_FILE = CREDENTIALS_DIR / "gear_links.json"
@@ -100,7 +100,7 @@ def usage_counts(work_root: Path) -> Counter:
     """url -> how many videos (song folders and their EASY CHORDS versions) show that product now."""
     counts: Counter = Counter()
     root = Path(work_root)
-    for path in (*root.glob(f"*/{PICKED_FILE}"), *root.glob(f"*/easychords/{PICKED_FILE}")):
+    for path in (*root.glob(f"*/{PICKED_FILE}"), *(p for name in VERSION_DIRS for p in root.glob(f"*/{name}/{PICKED_FILE}"))):
         counts.update(_read_picked(path))
     return counts
 
@@ -224,7 +224,7 @@ def gear_block_for_video(
     kept while they are on the list; only removed ones are replaced, by the least-shown products. A new video is
     picked from scratch. `save=False` (a dry run) writes nothing. Never raises: any problem is a warning and ""."""
     from .chord_theory import load_easy_chord_capo_marker
-    from .models import original_song_dir
+    from .models import BASS_DIR, original_song_dir
 
     try:
         links = load_gear_links(links_path)
@@ -240,7 +240,8 @@ def gear_block_for_video(
         if saved and len(kept) == len(saved):
             picks = kept
         else:
-            instrument, harmonica = song_instrument(song_dir, anthropic_client, save=save)
+            bass = work_dir.name == BASS_DIR        # a bass player needs no guitar strings: everyday gear only
+            instrument, harmonica = (None, False) if bass else song_instrument(song_dir, anthropic_client, save=save)
             fresh = pick_links(links, instrument=instrument, harmonica=harmonica, easy=capo_fret is not None,
                                usage=usage_counts(song_dir.parent), keep=kept)
             if saved:       # only the removed ones are replaced: never more links than the video had
@@ -249,7 +250,7 @@ def gear_block_for_video(
             picks = fresh
             # No Claude to ask (e.g. the updater's --no-regenerate) and the instrument unknown: show everyday gear
             # now, but don't save it for good -- a later run that can ask picks the song's own instrument too.
-            settled = instrument is not None or anthropic_client is not None
+            settled = bass or instrument is not None or anthropic_client is not None
             if save and settled and [link.url for link in picks] != saved:
                 atomic_write_text(work_dir / PICKED_FILE, json.dumps([link.url for link in picks]))
         trial = next((link for link in links if link.group == "music_trial"), None)

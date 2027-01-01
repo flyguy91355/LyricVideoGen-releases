@@ -331,11 +331,17 @@ def test_rebuild_easy_version_remakes_it_from_its_song(isolated, monkeypatch):
         progress_bar=SimpleNamespace(set=lambda v: None), _clear_log=lambda: None, _queue=queue.Queue(),
         root=SimpleNamespace(after=lambda *a: None), _poll_queue=lambda: None, settings=Settings(),
     )
-    stub._run_easy_chord_backfill_worker = lambda slugs: LyricVideoGUI._run_easy_chord_backfill_worker(stub, slugs)
+    stub._run_easy_chord_backfill_worker = lambda *a: LyricVideoGUI._run_easy_chord_backfill_worker(stub, *a)
 
     LyricVideoGUI._on_rebuild_easy_flagged(stub, "hard-song/easychords")
 
     assert built == [isolated / "hard-song"] and stub._running is True
+
+    bass = []
+    monkeypatch.setattr("lyricvideo.bass_video.build_bass_video", lambda work_dir, **kw: bass.append(work_dir) or work_dir)
+    stub._running = False
+    LyricVideoGUI._on_rebuild_easy_flagged(stub, "hard-song/bassvideo")
+    assert bass == [isolated / "hard-song"] and len(built) == 1
 
 
 def test_a_backfill_that_builds_nothing_is_not_reported_as_built(isolated, monkeypatch):

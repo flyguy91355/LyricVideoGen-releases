@@ -26,8 +26,13 @@ QUALITY_INTERVALS: dict[str, tuple[int, ...]] = {
     "7": (0, 4, 7, 10),
     "min7": (0, 3, 7, 10),
     "maj7": (0, 4, 7, 11),
+    "sus2": (0, 2, 7),
+    "sus4": (0, 5, 7),
+    "dim": (0, 3, 6),
+    "5": (0, 7),
 }
-QUALITY_SUFFIX: dict[str, str] = {"maj": "", "min": "m", "7": "7", "min7": "m7", "maj7": "maj7"}
+QUALITY_SUFFIX: dict[str, str] = {"maj": "", "min": "m", "7": "7", "min7": "m7", "maj7": "maj7",
+                                  "sus2": "sus2", "sus4": "sus4", "dim": "dim", "5": "5"}
 
 TRIADS = ["maj", "min"]
 SEVENTHS = ["7", "min7", "maj7"]
@@ -101,7 +106,11 @@ def spell_in_key(root: int, quality: str, tonic: int, mode: str, prefer_flats: b
     if not prefer_flats:
         return spell(root, quality, False)
     tonic_letter = key_name(tonic, mode, True)[0]
-    letter = _LETTERS[(_LETTERS.index(tonic_letter) + _STEP_OF_INTERVAL[(root - tonic) % 12]) % 7]
+    interval = (root - tonic) % 12
+    step = _STEP_OF_INTERVAL[interval]
+    if mode == "major" and interval in (1, 8) and quality.startswith(("min", "dim")):
+        step -= 1               # a minor chord there is the raised step (C#m in C major: Something's bridge), not the lowered
+    letter = _LETTERS[(_LETTERS.index(tonic_letter) + step) % 7]
     offset = (root - _LETTER_PC[letter] + 6) % 12 - 6
     name = letter + {0: "", 1: "#", -1: "b"}.get(offset, "?")
     if name not in NOTES_SHARP and name not in NOTES_FLAT:
@@ -146,21 +155,63 @@ def capo_and_shape_key(key: str) -> tuple[int, str] | None:
     return None if capo == 0 else (capo, shape)
 
 
-def parse_chord_label(label: str) -> tuple[int, str] | None:
-    """(root, quality) for a real chord label like "F#m7" -> (6, "min7") -- the inverse of spell(). None for
-    "N" (no-chord) or anything that doesn't parse as a real chord. Checks 2-letter note names (sharps/flats)
-    before 1-letter ones, and longer quality suffixes ("maj7"/"min7") before shorter ones ("m"/"7") so "m7"
-    is never mistaken for a bare "m" plus a stray "7"."""
-    for note_list in (NOTES_SHARP, NOTES_FLAT):
-        for note_len in (2, 1):
-            candidate = label[:note_len]
-            if candidate in note_list:
-                root = note_list.index(candidate)
-                suffix = label[note_len:]
-                for quality, sfx in sorted(QUALITY_SUFFIX.items(), key=lambda kv: -len(kv[1])):
-                    if sfx == suffix:
-                        return root, quality
+def _note(name: str) -> int | None:
+    for names in (NOTES_SHARP, NOTES_FLAT):
+        if name in names:
+            return names.index(name)
     return None
+
+
+def parse_chord_label(label: str) -> tuple[int, str] | None:
+    """(root, quality) for a real chord label like "F#m7" -> (6, "min7") -- the inverse of spell(). A slash chord gives
+    the chord above its bass ("D/F#" -> (2, "maj"); chord_bass has the bass). None for "N" (no-chord) or anything that
+    doesn't parse as a real chord, a slash with no real bass note included. Tries 2-letter note names (sharps/flats)
+    before 1-letter ones."""
+    chord, slash, bass = label.partition("/")
+    if slash and _note(bass) is None:
+        return None
+    for note_len in (2, 1):
+        root = _note(chord[:note_len])
+        if root is not None:
+            for quality, suffix in QUALITY_SUFFIX.items():
+                if suffix == chord[note_len:]:
+                    return root, quality
+    return None
+
+
+def chord_bass(label: str) -> int | None:
+    """The pitch class of a slash chord's bass note ("D/F#" -> 6); None for any other label."""
+    return _note(label.partition("/")[2]) if parse_chord_label(label) is not None else None
+
+
+_SIMPLE_SUFFIX = {"sus2": "", "sus4": "", "5": "", "dim": "m"}
+
+
+def simple_label(label: str) -> str:
+    """The plain chord a beginner plays for `label`: no bass note, sus and power chords as major, diminished as minor.
+    Sevenths, "N" and unreadable text are unchanged, and the root keeps its spelling."""
+    parsed = parse_chord_label(label)
+    if parsed is None:
+        return label
+    chord = label.partition("/")[0]
+    suffix = QUALITY_SUFFIX[parsed[1]]
+    return chord[:len(chord) - len(suffix)] + _SIMPLE_SUFFIX[parsed[1]] if parsed[1] in _SIMPLE_SUFFIX else chord
+
+
+def simplify_chord_track(track: ChordTrack) -> ChordTrack:
+    """`track` in simple chords (simple_label), event for event: times and count unchanged, equal neighbours not merged."""
+    return ChordTrack([ChordEvent(e.start, e.end, simple_label(e.label)) for e in track.events], key=track.key, bpm=track.bpm)
+
+
+def merge_equal_neighbours(track: ChordTrack) -> ChordTrack:
+    """A copy with touching events of one chord joined, so a screen shows it once (an EASY version's C, Csus4, C is C)."""
+    events: list[ChordEvent] = []
+    for e in track.events:
+        if events and events[-1].label == e.label and e.start - events[-1].end < 1e-6:
+            events[-1] = ChordEvent(events[-1].start, e.end, e.label)
+        else:
+            events.append(ChordEvent(e.start, e.end, e.label))
+    return ChordTrack(events, key=track.key, bpm=track.bpm)
 
 
 def _shape_tonic_and_mode(shape_key: str) -> tuple[int, str] | None:
@@ -190,9 +241,12 @@ def transpose_chord_label(label: str, capo: int, shape_key: str | None = None, p
         return label
     root, quality = parsed
     shape = _shape_tonic_and_mode(shape_key) if shape_key else None
+    bass = chord_bass(label)
     if shape is None:
-        return spell((root - capo) % 12, quality, use_flats=False)
-    return spell_in_key((root - capo) % 12, quality, shape[0], shape[1], prefer_flats)
+        slash = "" if bass is None else "/" + NOTES_SHARP[(bass - capo) % 12]
+        return spell((root - capo) % 12, quality, use_flats=False) + slash
+    slash = "" if bass is None else "/" + spell_in_key((bass - capo) % 12, "maj", shape[0], shape[1], prefer_flats)
+    return spell_in_key((root - capo) % 12, quality, shape[0], shape[1], prefer_flats) + slash
 
 
 def transpose_chord_track(chord_track: ChordTrack, capo_fret: int, shape_key: str, prefer_flats: bool = True) -> ChordTrack:
@@ -215,8 +269,9 @@ def transpose_chord_track(chord_track: ChordTrack, capo_fret: int, shape_key: st
 
 def capo_track_matches(original: ChordTrack, capo_track: ChordTrack, capo_fret: int) -> bool:
     """True when `capo_track` really is `original` played with a capo on `capo_fret`: the same events at the same times,
-    every chord exactly `capo_fret` semitones lower with the same quality ("N" stays "N"). The EASY CHORD version's chords
-    are never separately detected, so this is the whole proof they are the song's own chords."""
+    every chord (and any slash bass) exactly `capo_fret` semitones lower with the same quality ("N" stays "N"). The EASY CHORD version's chords
+    are never separately detected, so this is the whole proof they are the song's own chords. The EASY version is made
+    from the song's simple chords, so callers pass simplify_chord_track(song's track)."""
     if len(original.events) != len(capo_track.events):
         return False
     for a, b in zip(original.events, capo_track.events):
@@ -228,6 +283,9 @@ def capo_track_matches(original: ChordTrack, capo_track: ChordTrack, capo_fret: 
                 return False
             continue
         if pb != ((pa[0] - capo_fret) % 12, pa[1]):
+            return False
+        ba, bb = chord_bass(a.label), chord_bass(b.label)
+        if bb != (None if ba is None else (ba - capo_fret) % 12):
             return False
     return True
 

@@ -14,10 +14,12 @@ from dataclasses import asdict, dataclass, replace
 from datetime import datetime
 from pathlib import Path
 
+from .models import EASY_DIR, VERSION_DIRS
+
 log = logging.getLogger("playalongvideoproduction")
 
 STATE_FILENAME = "youtube_state.json"
-EASY_CHORD_SUBDIR = "easychords"
+EASY_CHORD_SUBDIR = EASY_DIR
 
 
 # --- small, shared state-file plumbing (issue #7 review, F141/F143/F144) -----------------------------------------------
@@ -122,7 +124,7 @@ def save_youtube_state(work_dir: Path, state: YoutubeState) -> None:
 
 def song_dirs(work_root: Path) -> list[tuple[str, Path]]:
     """Every folder under work_root that can hold its own video: each song folder, plus its nested `easychords/` EASY
-    CHORD version -- ("<song>" | "<song>/easychords", path) pairs sorted by name. The same walk as
+    CHORD version and `bassvideo/` bass version -- ("<song>" | "<song>/easychords" | "<song>/bassvideo", path) pairs sorted by name. The same walk as
     pipeline._candidate_song_dirs, kept here (a light module) so YouTube code and scripts need not import pipeline.py."""
     work_root = Path(work_root)
     if not work_root.is_dir():
@@ -133,9 +135,7 @@ def song_dirs(work_root: Path) -> list[tuple[str, Path]]:
         if not entry.is_dir() or is_banned(entry):       # a banned song (and its EASY version) is left out of everything
             continue
         pairs.append((entry.name, entry))
-        nested = entry / EASY_CHORD_SUBDIR
-        if nested.is_dir():
-            pairs.append((f"{entry.name}/{EASY_CHORD_SUBDIR}", nested))
+        pairs += [(f"{entry.name}/{name}", entry / name) for name in VERSION_DIRS if (entry / name).is_dir()]
     return sorted(pairs, key=lambda pair: pair[0])
 
 

@@ -76,7 +76,7 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         for name, folder, state in todo:
             have = "has a thumbnail file" if (folder / th.THUMBNAIL_FILE).exists() else "needs one made"
-            easy = " (EASY: reuses its song's picture)" if folder.name == "easychords" else ""
+            easy = " (reuses its song's picture)" if folder.name in ("easychords", "bassvideo") else ""
             print(f"  {name:45} {state.video_id}  {have}{easy}")
         print("DRY RUN: nothing made, nothing set.")
         return 0

@@ -1,6 +1,8 @@
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
+import pytest
 from PIL import Image
 
 from lyricvideo import thumbnail_job as job
@@ -132,7 +134,7 @@ def test_easy_thumbnail_says_easy_chords_and_the_capo(tmp_path, monkeypatch):
     monkeypatch.setattr(job, "compose_from_saved_background", lambda *a, **k: (got.update(k), real(*a, **k))[1])
     assert job.ensure_thumbnail(easy, object(), "tok") is not None
     assert got["sub_tag"] == "EASY CHORDS · CAPO 2"
-    assert job._easy_badge(tmp_path) == "EASY CHORDS"          # no marker / no fret: just EASY CHORDS
+    assert job._version_badge(tmp_path) == "EASY CHORDS"          # no marker / no fret: just EASY CHORDS
 
 
 def test_the_songs_own_picture_is_used_with_no_image_purchase(tmp_path, monkeypatch):
@@ -235,3 +237,106 @@ def test_only_folders_whose_artist_shrank_and_are_not_done_need_the_redraw(tmp_p
     job.mark_artist_redrawn(long_one, "vid123")
     assert not job.needs_artist_redraw(long_one)                       # a re-run continues where it stopped
     assert json.loads((long_one / "thumbnail_set.json").read_text())["video_id"] == "vid123"
+
+
+# owner, 2026-12-28: "show the bass tabs in the thumbnail"
+def bass_song(tmp_path, midis, gap=0.5):
+    from lyricvideo.bass_part import BassNote, BassPart
+    song, bass = tmp_path / "s", tmp_path / "s" / "bassvideo"
+    make_song(song)
+    make_song(bass, title="Blackbird Bass")
+    part = BassPart([BassNote(gap * i, gap * i + 0.4, m) for i, m in enumerate(midis)])
+    (song / "bass_part.json").write_text(json.dumps({"made_from": [1, 1, 1], "part": part.to_json()}), encoding="utf-8")
+    Image.new("RGB", (1280, 720), (200, 120, 60)).save(song / THUMBNAIL_BG_FILE)
+    return song, bass
+
+
+def test_a_bass_thumbnail_shows_the_songs_liveliest_notes(tmp_path):
+    song, bass = bass_song(tmp_path, [28] * 20 + [28, 29, 31, 33, 35, 36, 38, 40, 41, 43, 45, 47, 48] + [28] * 20)
+    strings, notes = job._bass_tab(bass)
+    assert strings == ["G", "D", "A", "E"]
+    opens = [43, 38, 33, 28]
+    assert [opens[s] + f for s, f, _start in notes] == [28, 29, 31, 33, 35, 36, 38, 40, 41, 43, 45, 47, 48]        # real notes, in the order played
+    assert job._bass_tab(song) is None                                                       # only the bass version has it
+    from lyricvideo import thumbnail as th
+    out = job.ensure_thumbnail(bass, None, "")
+    with Image.open(out) as img:                                                             # the dark strip across the bottom
+        assert max(img.convert("RGB").getpixel((1200, th.TAB_BOTTOM - 4))) < 80
+        assert max(img.convert("RGB").getpixel((1200, th.TAB_TOP - 20))) > 120
+
+
+def test_the_tab_prefers_notes_on_every_string_to_a_run_on_one(tmp_path):
+    one_string, all_strings = [43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55], [28, 33, 38, 43, 45, 40, 35, 30, 28, 33, 38, 43, 45]
+    _song, bass = bass_song(tmp_path, one_string + [28] * 13 + all_strings)
+    strings, notes = job._bass_tab(bass)
+    assert {s for s, _f, _t in notes[:job.TAB_SHOWN]} == {0, 1, 2, 3}
+
+
+def test_a_bass_thumbnail_is_still_made_without_readable_notes(tmp_path):
+    song, bass = bass_song(tmp_path, [28] * 3)
+    assert job._bass_tab(bass) is None                                                       # too few to show
+    (song / "bass_part.json").write_text("{", encoding="utf-8")
+    assert job._bass_tab(bass) is None
+    assert job.ensure_thumbnail(bass, None, "").exists()
+
+
+def test_the_tab_looks_caught_mid_scroll():
+    from lyricvideo import thumbnail as th
+    spots = th.tab_spots([0, .5, 1, 1.5, 1.6, 2.1, 9] + [9 + .5 * i for i in range(1, 8)])
+    assert spots[th.TAB_PLAYED] == th.TAB_NOW_X and spots[0] > 100                          # two are past, still on screen
+    assert spots[-1] > 1280                                                                  # the rest run off the edge
+    assert all(84 <= b - a <= 190 for a, b in zip(spots, spots[1:]))                         # quick notes stay readable
+    assert th.tab_spots([1, 1, 1]) == [162, 246, 330]
+    img = th.draw_tab(Image.new("RGB", (1280, 720)), ["G", "D", "A", "E"], [(3, 15, .5 * i) for i in range(13)], None)
+    row = [img.getpixel((x, 720 - 20)) for x in range(110, 1280)]
+    assert th._TAB_NOW in row and th._TAB_GREEN in row
+
+
+# owner, 2026-12-29: "thought we were going the have the tabs like there scrolling", "show the accurate chords of course"
+def test_the_songs_own_thumbnail_shows_its_guitar_tab_and_its_main_chords(tmp_path):
+    from lyricvideo.guitar_part import GuitarPart
+    from lyricvideo.melody_tab import Note
+    from lyricvideo.models import ChordEvent, load_song, save_song
+    song = tmp_path / "s"
+    make_song(song)
+    saved = load_song(song / "lyrics_timed.json")
+    saved.chord_track.events = [ChordEvent(0, 40, "B7"), ChordEvent(40, 40.5, "A#m"), ChordEvent(40.5, 70, "E7")]
+    saved.chord_track.key = "B major"
+    save_song(saved, song / "lyrics_timed.json")
+    assert job._chord_labels(song) == ["B7", "E7"]                       # not the half second of A#m
+    assert job._guitar_tab(song) is None                                 # no notes written down: the charts alone
+    assert job._what_it_shows(song, True)["sub_tag"] is None
+    midis = [59, 62, 64, 66, 69, 71, 69, 66, 64, 62, 59, 57, 59, 62, 64, 66]
+    part = GuitarPart([Note(.5 * i, .5 * i + .4, m, 0.9) for i, m in enumerate(midis)], [.5 * i for i in range(16)], [])
+    (song / "guitar_part.json").write_text(json.dumps({"made_from": [1, 1, 1], "part": part.to_json()}), encoding="utf-8")
+    strings, notes = job._guitar_tab(song)
+    assert job._what_it_shows(song, True)["sub_tag"] == "GUITAR TABS"     # owner, 2026-12-29: said like the bass one's
+    opens = [64, 59, 55, 50, 45, 40]
+    heard = [opens[s] + f for s, f, _t in notes]
+    assert strings == ["e", "B", "G", "D", "A", "E"] and any(midis[i:i + len(heard)] == heard for i in range(4))
+    (song / "guitar_tuning.json").write_text(json.dumps({"made_from": [], "cents": 0, "pages": [
+        [f"https://site{i}.com", "Eb Ab Db Gb Bb Eb", "C"] for i in range(2)]}), encoding="utf-8")
+    strings, lowered = job._guitar_tab(song)
+    assert strings[0] == "eb" and [opens[s] - 1 + f for s, f, _t in lowered] == [
+        m for i in range(4) for m in midis[i:i + 13] if lowered[0][2] == .5 * i]
+    (song / "guitar_part.json").write_text("{", encoding="utf-8")
+    assert job._guitar_tab(song) is None
+
+
+def test_a_remade_songs_thumbnail_shows_its_chords_as_they_are_now(tmp_path, monkeypatch):
+    from PIL import Image
+    from lyricvideo import pipeline
+    from lyricvideo.models import ChordEvent, load_song, save_song
+    make_song(tmp_path)
+    Image.new("RGB", (1280, 720), (90, 60, 40)).save(tmp_path / THUMBNAIL_BG_FILE)
+    (tmp_path / THUMBNAIL_FILE).write_bytes(b"the old one, with wrong chords")
+    monkeypatch.setattr(job, "ensure_thumbnail", lambda *a, **k: pytest.fail("a new picture must not be bought"))
+    monkeypatch.setattr(pipeline.anthropic, "Anthropic", lambda: object(), raising=False)
+    drawn = []
+    for chord in ("C", "G"):
+        song = load_song(tmp_path / "lyrics_timed.json")
+        song.chord_track.events = [ChordEvent(0, 4, chord)]
+        save_song(song, tmp_path / "lyrics_timed.json")
+        pipeline._make_thumbnail_after_render(tmp_path, SimpleNamespace(generate_thumbnails=True))
+        drawn.append((tmp_path / THUMBNAIL_FILE).read_bytes())
+    assert drawn[0] != drawn[1] and drawn[0][:2] == b"\xff\xd8"

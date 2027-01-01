@@ -232,13 +232,59 @@ def _plan_problem(data: dict | None) -> str:
     return ""
 
 
-def write_about(anthropic_client, voice: str, style: str, recent: list[str], model: str = "claude-sonnet-5") -> str:
-    """One sentence about a new song (a scheduled song has no owner's sentence), unlike the recent ones."""
+# What a scheduled song is about is drawn from here, not left to Claude (owner, 2026-12-28: "the theme of the songs are a lot
+# alike .. need to change it with something brand new"): asked only for something "everyday and relatable", it gave 91 of 96
+# songs as one lonely person doing a chore, often with a dead relative's things, "realizing" a gentle lesson.
+THEMES = (
+    "falling for someone at first sight", "a couple who can't stop laughing together", "flirting that goes hilariously wrong",
+    "being madly in love after many years", "a jealous lover who knows they are being ridiculous", "a cheater getting caught",
+    "wanting someone you can never have", "a lover who is pure trouble, and going back anyway", "a goodbye with no regrets at all",
+    "sweet revenge", "a con artist or card sharp at work", "a bank robbery or a getaway", "an outlaw's last night of freedom",
+    "a deal with the devil", "a ghost or haunted house story", "a curse, a fortune teller or bad luck", "a wild party that gets out of hand",
+    "Saturday night dancing", "a town character everybody tells stories about", "a legend of the sea, sailors or a shipwreck",
+    "a storm, a flood or a wildfire coming", "outer space, the moon or a visitor from the stars", "the end of the world, sung with a grin",
+    "a dream so strange it won't let go", "time travel, or meeting your younger self", "a rebel standing up to a crooked boss",
+    "anger at greed and lies in high places", "a soldier or sailor writing to a sweetheart", "winning big, or losing it all, on one bet",
+    "a boxer, racer or ball player's biggest night", "fame, money and what they do to a person", "an island, a beach and nowhere to be",
+    "summer when you were seventeen", "an animal with more sense than its owner", "a big city at two in the morning",
+    "an insomniac's racing mind", "a secret somebody is dying to tell", "a friendship between two complete opposites",
+    "pure joy for no reason", "a stubborn feud between neighbors or brothers",
+)
+TELLINGS = (
+    "sung straight to one person ('you')", "a story with a beginning, a twist and an ending", "a boast, with a wink",
+    "a warning to a friend", "a playful argument between two people", "a confession", "a celebration everyone can shout along to",
+    "a plea that gets more desperate each verse", "a string of vivid pictures and feelings, no story", "funny and a little sarcastic",
+)
+THEMES_USED_FILE = Path.home() / ".playalongvideoproduction" / "song_themes.json"
+
+
+def next_theme(rng=random, path: Path | None = None) -> str:
+    """A subject not used by a scheduled song until most of the others have been."""
+    path = Path(path or THEMES_USED_FILE)
+    try:
+        used = [t for t in json.loads(path.read_text(encoding="utf-8")) if t in THEMES]
+    except (OSError, ValueError, TypeError):
+        used = []
+    used = used[-(len(THEMES) - 8):]
+    theme = rng.choice([t for t in THEMES if t not in used])
+    path.parent.mkdir(parents=True, exist_ok=True)
+    atomic_write_text(path, json.dumps([*used, theme]))
+    return theme
+
+
+def write_about(
+    anthropic_client, voice: str, style: str, recent: list[str], model: str = "claude-sonnet-5", *, theme: str = "", telling: str = "",
+) -> str:
+    """One sentence about a new song (a scheduled song has no owner's sentence) on `theme`, told as `telling`."""
     used = "\n".join(f"- {a}" for a in recent[-20:]) or "- (none yet)"
     prompt = (
-        f"Suggest what a new original {style} song with a {voice.lower()} lead singer could be about: one sentence, "
-        "everyday and relatable (love, home, the road, friends, hard times, hope...). Never about a real person, "
-        f"place name or brand. Make it clearly different from these earlier songs:\n{used}\n\n"
+        f"Give the idea for a new original {style} song with a {voice.lower()} lead singer, in one sentence.\n"
+        f"Its subject: {theme or 'your choice'}.\nHow it is told: {telling or 'your choice'}.\n"
+        "Make it surprising but simple enough to follow in a three-minute song, under 35 words: who is in it and what happens, "
+        "not what anyone learns from it. Not cruel or grim: nobody is drugged, poisoned or killed for fun. Cards and betting "
+        "only when that is the subject.\n"
+        f"Never about a real person, place name or brand. These earlier songs are all far too alike; share nothing with them -- "
+        f"not their people, places, objects, mood or sentence pattern:\n{used}\n\n"
         'Reply with ONLY JSON: {"about": "..."}'
     )
     for _attempt in range(_ATTEMPTS):
@@ -274,7 +320,7 @@ def plan_scheduled_song(anthropic_client, roster: dict, rng=random, styles: list
     style, voice = rng.choice(list(styles or STYLES)), rng.choice(VOICES)
     band = rng.choice(bands_for(roster, voice, style) + [NEW_BAND])
     recent = [s.get("about", "") for a in roster["artists"] for s in a.get("songs", []) if s.get("about")]
-    return voice, style, band, write_about(anthropic_client, voice, style, recent)
+    return voice, style, band, write_about(anthropic_client, voice, style, recent, theme=next_theme(rng), telling=rng.choice(TELLINGS))
 
 
 def _schedule_state(path: Path, today: str) -> dict:
@@ -341,6 +387,8 @@ def write_song(
         "- Lyrics with section tags on their own lines: [Intro], [Verse], [Pre Chorus], [Chorus], [Bridge], [Interlude], "
         "[Solo], [Outro]. Shape: Intro, Verse, Chorus, Verse, Chorus, Bridge, Chorus, Outro (a Pre Chorus is fine). An "
         "instrumental section is just its tag. About 3 minutes long.\n"
+        "- Tell it with pictures that belong to this story alone, and let the ending be a moment, not a lesson. Leave out the "
+        "stock ones (porch lights, gravel, headlights, neon, whiskey, dust, old trucks, shaking hands) unless the story is about them.\n"
         "- Short lines (at most 9 words), plain words that are easy to sing and to understand.\n"
         "- Write every repeat out in full: never '(x2)', 'Repeat chorus' or lines in parentheses (no backing vocals).\n"
         f"- Under 2,500 characters in all. Never name a real artist, song or brand, never copy real lyrics.\n\n"

@@ -400,3 +400,13 @@ def test_legend_accepts_list_colors_like_tuples(test_font_path):
         frame, ["G", "D"], "G", test_font_path, frame_size=[1920, 1080], accent_color=[1, 2, 3],
     )
     assert np.array_equal(np.array(as_tuples), np.array(as_lists))
+
+
+def test_the_legend_draws_the_new_chord_names(test_font_path):
+    bg = Image.new("RGB", (1920, 1080), (20, 20, 20))
+
+    def drawn(labels):
+        frame = np.array(draw_chord_legend(bg, labels, None, test_font_path, frame_size=(1920, 1080)))
+        return int((frame != np.array(bg)).any(axis=2).sum())
+
+    assert drawn(["D", "Dsus4", "D/F#"]) > 2.5 * drawn(["D"])

@@ -1,5 +1,5 @@
 """A YouTube thumbnail made for each video (owner, 2026-10-04): one generated image of a GUITAR in a scene drawn from what
-the song is about, with the song title and artist drawn big on top by code (an image model misspells words) and a red
+the song is about, with the song title and artist drawn big on top by code (an image model misspells words) and a
 PLAY ALONG VIDEOS tag (the channel's name). The whole title is always shown, in a bold condensed font so a long one stays large. Layout from the owner's research of what draws clicks: 1280x720, one subject, 3-5 big bold words with an
 outline, high contrast (bright subject on a dark side), the bottom-right corner (YouTube's duration badge) kept clear.
 
@@ -43,8 +43,12 @@ _FONT_CANDIDATES = (
     "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
     "C:/Windows/Fonts/arialbd.ttf", "C:/Windows/Fonts/segoeuib.ttf", "/Library/Fonts/Arial Bold.ttf",
 )
-_TAG_RED = (204, 0, 0)
-_SUB_TAG_GREEN = (24, 140, 70)       # the EASY CHORDS badge under the red channel tag
+# The channel's look (owner, 2026-12-28: the style tested in November, for all new videos): the logo's blue -> purple -> pink
+# behind the name, and dark outlines with a hard shadow on the words. branding/brand_art.py draws the logo and banner in it.
+_TAG_COLORS = ((37, 99, 235), (147, 51, 234), (236, 72, 153))
+_INK = (20, 12, 40)
+TAG_SIZE = 68
+_SUB_TAG_GREEN = (24, 140, 70)       # the EASY CHORDS badge under the channel tag
 _ARTIST_YELLOW = (255, 208, 0)
 
 
@@ -289,10 +293,10 @@ ARTIST_MAX_WIDTH = 800
 ARTIST_BOTTOM = 700             # the artist never runs past this (the frame is 720 tall)
 
 
-def layout_artist(draw, text: str, top: int, font_path: str | None):
+def layout_artist(draw, text: str, top: int, font_path: str | None, bottom: int = ARTIST_BOTTOM):
     """(font, lines): the artist at ARTIST_SIZE, on two lines when one would be too wide (owner, 2026-11-15: "Bob Seger &
     The Silver Bullet Band" had shrunk to 44 px on one line; "make it the same as the rest, just do 2 lines"). Smaller
-    only when a line still doesn't fit the width or the lines would run past ARTIST_BOTTOM."""
+    only when a line still doesn't fit the width or the lines would run past `bottom`."""
     words = text.split()
     size = ARTIST_SIZE
     while True:
@@ -303,9 +307,66 @@ def layout_artist(draw, text: str, top: int, font_path: str | None):
                                                            draw.textlength(" ".join(words[k:]), font=font)))
             lines = [" ".join(words[:k]), " ".join(words[k:])]
         fits = all(draw.textlength(line, font=font) <= ARTIST_MAX_WIDTH for line in lines)
-        if (fits and top + len(lines) * int(size * 1.05) <= ARTIST_BOTTOM) or size <= 40:
+        if (fits and top + len(lines) * int(size * 1.05) <= bottom) or size <= 40:
             return font, lines
         size -= 4
+
+
+TAB_TOP, TAB_BOTTOM = 492, 720  # the bass tab across the bottom (owner, 2026-12-28); the title and artist stay above it
+TAB_NOW_X, TAB_PLAYED = 330, 2  # the NOW line, and how many notes have already gone past it
+_TAB_GREEN, _TAB_NOW, _TAB_DARK = (122, 201, 143), (255, 208, 0), (10, 14, 22)
+
+
+def tab_spots(starts: list[float]) -> list[float]:
+    """Where each note sits, by the song's own rhythm but never too close to read; note TAB_PLAYED is on the NOW line."""
+    steps = [max(0.0, b - a) for a, b in zip(starts, starts[1:])]
+    usual = sorted(steps)[len(steps) // 2] if steps else 1.0
+    xs = [0.0]
+    for step in steps:
+        xs.append(xs[-1] + min(190.0, max(84.0, 112.0 * step / (usual or 1.0))))
+    return [x - xs[min(TAB_PLAYED, len(xs) - 1)] + TAB_NOW_X for x in xs]
+
+
+def draw_tab(canvas: Image.Image, strings: list[str], notes: list[tuple[int, int, float]], font_path: str | None) -> Image.Image:
+    """A strip of tab across the bottom that looks caught mid-scroll (owner, 2026-12-28): the note on the NOW line is lit, the
+    ones before it are fading out, the rest stream in from the right edge with a streak behind them. `strings` from the top
+    line down, `notes` as (string, fret, start second) in playing order."""
+    out = canvas.convert("RGBA")
+    out.alpha_composite(Image.new("RGBA", (THUMB_SIZE[0], TAB_BOTTOM - TAB_TOP), (*_TAB_DARK, 225)), (0, TAB_TOP))
+    gap = (TAB_BOTTOM - TAB_TOP - 12) / len(strings)
+    ys = [TAB_TOP + 8 + gap * (i + 0.5) for i in range(len(strings))]
+    font, now_font = _bold_font(int(gap * 0.98), font_path), _bold_font(int(gap * 1.12), font_path)
+    d = ImageDraw.Draw(out)
+
+    def middle(f):                                                  # from a digit's middle down to its baseline
+        box = d.textbbox((0, 0), "0", font=f, anchor="ls")
+        return -(box[1] + box[3]) / 2
+
+    for y in ys:
+        d.line([(110, y), (THUMB_SIZE[0], y)], fill=(150, 160, 176), width=3)
+    placed = [(i, *note, x) for i, (note, x) in enumerate(zip(notes, tab_spots([n[2] for n in notes]))) if x > 130]
+    streaks = Image.new("RGBA", out.size)
+    sd, long, tall = ImageDraw.Draw(streaks), 78, gap * 0.36
+    for _i, string, _fret, _start, x in placed:
+        strength = 60 if x < TAB_NOW_X else 170
+        for k in range(long):
+            left, thin = x + gap * 0.4 + k, tall * (1 - 0.65 * k / long)
+            sd.line([(left, ys[string] - thin), (left, ys[string] + thin)], fill=(*_TAB_GREEN, int(strength * (1 - k / long) ** 1.3)))
+    out.alpha_composite(streaks)
+    d = ImageDraw.Draw(out)
+    d.rectangle([0, TAB_TOP, THUMB_SIZE[0], TAB_TOP + 4], fill=_TAB_GREEN)
+    d.line([(TAB_NOW_X, TAB_TOP), (TAB_NOW_X, TAB_BOTTOM)], fill=_TAB_NOW, width=6)
+    for i, string, fret, _start, x in placed:
+        now, y, text = i == TAB_PLAYED, ys[string], str(fret)
+        f = now_font if now else font
+        r, half = max(gap * 0.5, d.textlength(text, font=f) / 2 + 9) + 6 * now, gap * (0.54 if now else 0.47)
+        color = _TAB_NOW if now else tuple((c + k) // 2 for c, k in zip(_TAB_GREEN, _TAB_DARK)) if i < TAB_PLAYED else _TAB_GREEN
+        d.rounded_rectangle([x - r, y - half, x + r, y + half], radius=10, fill=color)
+        d.text((x, y + middle(f)), text, font=f, fill=_TAB_DARK, anchor="ms")
+    d.rectangle([0, TAB_TOP + 5, 100, TAB_BOTTOM], fill=_TAB_DARK)
+    for name, y in zip(strings, ys):
+        d.text((62, y + middle(font)), name, font=font, fill=_TAB_GREEN, anchor="ms")
+    return out.convert("RGB")
 
 
 TITLE_MAX_SIZE = 100            # owner, 2026-10-04: 210 then 140 were too big; Sorry Seems (86 px) is the model
@@ -322,12 +383,44 @@ def _fit_title(draw, text: str, max_width: int, max_height: int, font_path: str 
     return font, _wrap(draw, text, font, max_width), 60
 
 
+def _middle(draw, font) -> float:
+    """From the middle of a capital down to its baseline, so words sit centered in their badge."""
+    box = draw.textbbox((0, 0), "H", font=font, anchor="ls")
+    return -(box[1] + box[3]) / 2
+
+
+def _words(draw, xy, text: str, font, fill, stroke: int, shadow: int, anchor: str = "la") -> None:
+    for by, color in ((shadow, _INK), (0, fill)):
+        draw.text((xy[0] + by, xy[1] + by), text, font=font, fill=color, stroke_width=stroke, stroke_fill=_INK, anchor=anchor)
+
+
+def draw_tag(canvas: Image.Image, tag: str, right: int, font_path: str | None) -> None:
+    """The channel's name top-left on its gradient, smaller only when it would pass `right`."""
+    draw = ImageDraw.Draw(canvas)
+    for size in range(TAG_SIZE, 35, -2):
+        font = _bold_font(size, font_path)
+        w = int(draw.textlength(tag, font=font)) + 60
+        if 50 + w + 4 <= right:
+            break
+    x0, y0, h = 50, 34, 96
+    draw.rounded_rectangle([x0 - 4, y0 - 4, x0 + w + 3, y0 + h + 3], radius=18, fill=_INK)
+    row = Image.new("RGB", (w, 1))
+    for x in range(w):
+        half, k = divmod(2 * x / w, 1)
+        row.putpixel((x, 0), tuple(int(a + (b - a) * k) for a, b in zip(_TAG_COLORS[int(half)], _TAG_COLORS[int(half) + 1])))
+    mask = Image.new("L", (w, h))
+    ImageDraw.Draw(mask).rounded_rectangle([0, 0, w - 1, h - 1], radius=14, fill=255)
+    canvas.paste(row.resize((w, h)), (x0, y0), mask)
+    _words(draw, (x0 + 30, y0 + h / 2 + _middle(draw, font)), tag, font, (255, 255, 255), 4, 3, "ls")
+
+
 def compose_thumbnail(
     background: Image.Image, title: str, artist: str, out_path: Path, *, tag: str = "PLAY ALONG VIDEOS", font_path: str | None = None,
     chord_labels: list[str] | None = None, sub_tag: str | None = None, reframe: bool = True,
+    tab: tuple[list[str], list[tuple[int, int, float]]] | None = None,
 ) -> Path:
     """1280x720 JPEG under MAX_BYTES: the picture, a dark gradient on the left for the text, the title big in white with a
-    thick outline, the artist in yellow, the red tag top-left. Nothing is drawn in the bottom-right corner."""
+    thick outline, the artist in yellow, the channel's tag top-left. Nothing is drawn in the bottom-right corner."""
     has_chords = bool(chord_labels) and any(get_chord_shape(label) is not None for label in chord_labels)
     # with the chord panel up there the subject goes lower-right, under it
     framed = reframe_subject_right(background, target_y=0.66 if has_chords else 0.45) if reframe else background.convert("RGB")
@@ -339,35 +432,40 @@ def compose_thumbnail(
     bg = Image.composite(Image.new("RGB", THUMB_SIZE, (5, 8, 16)), bg, shade)
     if has_chords:
         bg = draw_chord_panel(bg, list(chord_labels), font_path)        # before the title: the title is in front
+    if tab:
+        bg = draw_tab(bg, *tab, font_path)
     draw = ImageDraw.Draw(bg)
 
     text = re.sub(r"\s+", " ", title or "").strip().upper()      # the whole title, never shortened
     # with the chord panel up there the title keeps to the space LEFT of it, so no diagram is hidden
-    title_top = 222 if sub_tag else 175                            # an EASY CHORDS badge sits under the tag: the text starts lower
+    title_top = 228 if sub_tag else 175                            # an EASY CHORDS badge sits under the tag: the text starts lower
     shown = sum(1 for label in (chord_labels or []) if get_chord_shape(label) is not None)
-    title_width = min(600, chord_panel_geometry(shown)[5] - 50 - 24) if has_chords else 780       # stop short of the panel
-    font, lines, size = layout_title(draw, text, title_width, 565 - title_top - 90 if sub_tag else 390, font_path)
+    title_width = min(600, chord_panel_geometry(shown)[5] - 50 - 24) if has_chords else 600 if sub_tag else 780       # stop short of the panel
+    if tab:
+        room = TAB_TOP - title_top - 14 - 60                       # above the tab, with room for the artist
+        font, lines, size = layout_title(draw, text, title_width, room, font_path)
+        if len(lines) * size * 1.02 > room:                        # too long for that width: use the whole frame's
+            font, lines, size = layout_title(draw, text, 1180, room, font_path)
+    else:
+        font, lines, size = layout_title(draw, text, title_width, 565 - title_top - 90 if sub_tag else 390, font_path)
     y = title_top
     for line in lines:
-        draw.text((50, y), line, font=font, fill=(255, 255, 255), stroke_width=max(6, size // 18), stroke_fill=(0, 0, 0))
+        _words(draw, (50, y), line, font, (255, 255, 255), 7, 6)
         y += int(size * 1.02)
     artist_text = (artist or "").upper().strip()
     if artist_text:
-        afont, artist_lines = layout_artist(draw, artist_text, y + 14, font_path)
+        afont, artist_lines = layout_artist(draw, artist_text, y + 14, font_path, TAB_TOP - 6 if tab else ARTIST_BOTTOM)
         ay = y + 14
         for line in artist_lines:
-            draw.text((54, ay), line, font=afont, fill=_ARTIST_YELLOW, stroke_width=5, stroke_fill=(0, 0, 0))
+            _words(draw, (54, ay), line, afont, _ARTIST_YELLOW, 6, 6)
             ay += int(afont.size * 1.05)
 
-    tag_font = _bold_font(54, font_path)
-    width = draw.textlength(tag, font=tag_font)
-    draw.rounded_rectangle([50, 40, 50 + width + 48, 124], radius=14, fill=_TAG_RED)
-    draw.text((74, 82), tag, font=tag_font, fill=(255, 255, 255), anchor="lm")
+    draw_tag(bg, tag, chord_panel_geometry(shown)[5] - 16 if has_chords else THUMB_SIZE[0] - 50, font_path)
     if sub_tag:
-        sub_font = _bold_font(38, font_path)                     # smaller than the channel tag (54) -- owner, 2026-10-04
+        sub_font = _bold_font(40, font_path)                     # smaller than the channel tag -- owner, 2026-10-04
         sub_w = draw.textlength(sub_tag, font=sub_font)
-        draw.rounded_rectangle([50, 134, 50 + sub_w + 40, 198], radius=12, fill=_SUB_TAG_GREEN)
-        draw.text((70, 166), sub_tag, font=sub_font, fill=(255, 255, 255), anchor="lm")
+        draw.rounded_rectangle([50, 144, 50 + sub_w + 40, 204], radius=12, fill=_SUB_TAG_GREEN)
+        draw.text((70, 174 + _middle(draw, sub_font)), sub_tag, font=sub_font, fill=(255, 255, 255), anchor="ls")
 
     out_path = Path(out_path)
     for quality in (92, 86, 80, 74, 68):
@@ -414,6 +512,7 @@ def write_background_prompt(anthropic_client, title: str, artist: str, lyrics: s
 def generate_thumbnail(
     work_dir: Path, anthropic_client, replicate_token: str, *, title: str, artist: str, lyrics: str,
     candidates: int = 3, http_client=httpx, font_path: str | None = None, chord_labels: list[str] | None = None,
+    tab: tuple[list[str], list[tuple[int, int, float]]] | None = None, sub_tag: str | None = None,
 ) -> ThumbnailResult:
     """Buys `candidates` pictures from one prompt, keeps the best-scoring as thumbnail_bg.png, composes thumbnail.jpg."""
     work_dir = Path(work_dir)
@@ -444,13 +543,14 @@ def generate_thumbnail(
     tmp.replace(png)
     for n in range(max(1, candidates)):
         (work_dir / f"thumbnail_candidate_{n}.png").unlink(missing_ok=True)
-    path = compose_thumbnail(data, title, artist, work_dir / THUMBNAIL_FILE, font_path=font_path, chord_labels=chord_labels)
+    path = compose_thumbnail(data, title, artist, work_dir / THUMBNAIL_FILE, font_path=font_path, chord_labels=chord_labels,
+                             tab=tab, sub_tag=sub_tag)
     return ThumbnailResult(path, cost, best[0])
 
 
 def compose_from_saved_background(
     work_dir: Path, source_dir: Path, *, title: str, artist: str, tag: str = "PLAY ALONG VIDEOS", font_path: str | None = None,
-    chord_labels: list[str] | None = None, sub_tag: str | None = None,
+    chord_labels: list[str] | None = None, sub_tag: str | None = None, tab: tuple[list[str], list[tuple[int, int, float]]] | None = None,
 ) -> Path | None:
     """A thumbnail for `work_dir` from the picture `source_dir` already chose (an EASY CHORD version uses its song's, with
     its own tag); None when `source_dir` has none."""
@@ -461,4 +561,4 @@ def compose_from_saved_background(
         data = img.convert("RGB")
         data.load()
     return compose_thumbnail(data, title, artist, Path(work_dir) / THUMBNAIL_FILE, tag=tag, font_path=font_path, chord_labels=chord_labels,
-                             sub_tag=sub_tag, reframe=not (Path(source_dir) / THUMBNAIL_OWN_FILE).exists())
+                             sub_tag=sub_tag, tab=tab, reframe=not (Path(source_dir) / THUMBNAIL_OWN_FILE).exists())

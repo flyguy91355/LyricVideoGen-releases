@@ -178,9 +178,42 @@ def build_easy_chord_title(song_title: str, artist: str, capo_fret: int) -> str:
     return _fit_youtube_title(song_title, artist, easy_chord_title_suffix(capo_fret))
 
 
+BASS_TITLE_SUFFIX = " - (BASS Play Along with Tabs & Lyrics)"
+
+
+def build_bass_title(song_title: str, artist: str) -> str:
+    """The bass version's title: its own fixed ending, so it is never mistaken for the song's other videos."""
+    return _fit_youtube_title(song_title, artist, BASS_TITLE_SUFFIX)
+
+
+def bass_description_line(strings: list[str], key: str) -> str:
+    """The one fixed line under a bass video's description. `strings`: lowest first, as the video names them."""
+    standard = strings in (["E", "A", "D", "G"], ["B", "E", "A", "D", "G"])
+    half = strings in (["Eb", "Ab", "Db", "Gb"], ["Bb", "Eb", "Ab", "Db", "Gb"])
+    tuning = "standard tuning" if standard else "tune down ½ step" if half else "tuned lower than standard, to reach the recording's notes"
+    return (f"BASS with tabs -- a scrolling tab for {len(strings)}-string bass ({' '.join(strings)}, {tuning}), with the lyrics and the "
+            f"chord names above them. Key: {key}.")
+
+
+LEAD_GUITAR_LINE = ("Lead and rhythm guitar with tabs -- the riffs, fills and strummed chords scroll by as tab, with the strumming "
+                    "pattern, the chord names over the lyrics and the chord charts.")        # owner, 2026-12-29
+
+
+def easy_chords_line(capo_fret: int, shape_key: str, key: str, tabs: bool) -> str:
+    """The one fixed line under an EASY CHORD video's description. `tabs`: the video shows the guitar tab."""
+    return (f"Easy chords{' with tabs' if tabs else ''} -- Capo {capo_fret}, play it in {shape_key} shapes (original key: {key})."
+            + (" The lead tab is for a second guitar without a capo." if tabs else ""))
+
+
+def bass_tags(tags: list[str]) -> list[str]:
+    """What bass players search for, first, then Claude's own tags."""
+    fixed = ["bass tab", "bass play along", "bass cover with tabs"]
+    return fixed + [t for t in tags if t.lower() not in fixed]
+
+
 def generate_video_metadata(
     anthropic_client, song_title: str, artist: str, full_lyrics: str, model: str = "claude-sonnet-5", *,
-    ai_song: str = "",
+    ai_song: str = "", bass: bool = False,
 ) -> tuple[str, str, list[str]]:
     # The artist is a known, already-resolved fact (identify.py), never
     # something Claude should have to guess -- stated explicitly when known,
@@ -198,8 +231,14 @@ def generate_video_metadata(
         f"{artist_line}"
         "The lyrics come from an automatic lyrics service and may differ slightly from the recording, so do not "
         "comment on, correct, or question them -- just write the two lines below.\n"
-        "Write YouTube upload metadata for a 'play along' lyric+chord video of "
-        "this song. Reply with EXACTLY two lines, each prefixed with its label "
+        # Live, 2026-12-29: a description named the album "Cosswamp Evil Clearwater Revival Country".
+        "Write about what the song says and how it feels. Never name an album, year, songwriter, chart position or award: nobody checks them.\n"
+        f"Write YouTube upload metadata for a 'play along' {'bass tab video (for bass players)' if bass else 'lyric+chord video'} of "
+        "this song. "
+        + ("Write about the song and its bass line. Never call the tab exact, official, complete or note for note, and do not "
+           "mention how it was made or how accurate it is. "
+           if bass else "") +
+        "Reply with EXACTLY two lines, each prefixed with its label "
         "and nothing else before or after:\n"
         # Owner, 2026-09-29: the description must read first in the upload (ahead of the tip/thank-you block), so it
         # has to carry its own weight -- at least a few sentences, comfortably past YouTube's ~150-character

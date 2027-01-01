@@ -60,6 +60,9 @@ class TabNote:
     string: int                    # 0 = high e
     fret: int                      # counted from the capo
     part: str                      # "melody" | "lead"
+    how: str = ""                  # "slide" | "bend" | "legato": not picked, but reached from the note ...
+    from_start: float = 0.0        # ... that starts here, on the same string
+    bend: int = 0                  # a bend's semitones; `fret` is then where the finger is
 
 
 def strip_label(sections, t: float) -> str:

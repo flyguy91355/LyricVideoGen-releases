@@ -251,6 +251,17 @@ def _all_uploaded_video_ids(youtube_client) -> list[str]:
     return video_ids
 
 
+def publish_moment(youtube_client, video_id: str) -> datetime | None:
+    """When one video goes, or went, public, in local time. None when YouTube does not say."""
+    try:
+        items = youtube_client.videos().list(part="snippet,status", id=video_id).execute()["items"]
+        when = items[0]["status"].get("publishAt") or items[0]["snippet"].get("publishedAt")
+        return datetime.fromisoformat(when.replace("Z", "+00:00")).astimezone()
+    except Exception as e:
+        print(f"WARNING: could not read when {video_id} is published: {type(e).__name__}: {e}", file=sys.stderr)
+        return None
+
+
 def reserved_publish_datetimes(youtube_client, known_video_ids: Iterable[str] = ()) -> list[datetime]:
     """Every LOCAL publish moment already claimed anywhere on this channel,
     down to the minute -- a still-scheduled private video's own publishAt,

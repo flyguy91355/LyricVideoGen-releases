@@ -7,7 +7,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .chord_theory import parse_chord_label, spell
+from .chord_theory import parse_chord_label, simple_label, spell
 from .models import ChordTrack, LyricLine, current_chord_at, line_hash
 
 
@@ -198,8 +198,10 @@ def instrumental_caption(chord_label: str | None) -> str:
     this string is spelled: pipeline.py's images stage generates from it
     and build_image_timeline()/build_scene() look images up by it, so the
     two can never drift apart (real bug, 2026-09-14: they did -- see
-    instrumental_image_captions below)."""
-    return f"[Instrumental — chord: {chord_label}]" if chord_label else "[Instrumental]"
+    instrumental_image_captions below). A sus, power, diminished or slash
+    chord is filed under its simple chord (chord_theory.simple_label), so
+    "Dsus4" and "D/F#" show D's picture and never buy one of their own."""
+    return f"[Instrumental — chord: {simple_label(chord_label)}]" if chord_label else "[Instrumental]"
 
 
 def _instrumental_image_key(chord_track: ChordTrack, t: float) -> str:

@@ -354,3 +354,53 @@ def test_a_blend_never_lets_a_word_end_after_the_next_one_starts():
 
     assert mixed[1] == (1.0, 1.6) and mixed[2] == (1.6, 2.4)              # whole's word 2 is cut where anchored's word 3 begins
     assert all(mixed[k][1] <= mixed[k + 1][0] for k in range(3)) and all(s <= e for s, e in mixed)
+
+
+def test_one_long_held_word_does_not_throw_out_the_right_placement():
+    """King of Pain, 2026-12-28: a word held over 3 s made blend() take a placement that was seconds off for four lines."""
+    from lyricvideo.precision import blend
+    line_of_word = [0, 0, 0, 1, 1, 1]
+    heard = {0: 10.0, 1: 10.5, 2: 11.0, 3: 20.0, 4: 20.5, 5: 21.0}
+    whole = [(4.0, 4.4), (4.5, 4.9), (5.0, 5.4), (12.0, 12.4), (12.5, 12.9), (13.0, 13.4)]
+    anchored = [(10.0, 10.4), (10.5, 10.9), (11.0, 11.4), (20.0, 20.4), (20.5, 20.9), (21.0, 24.6)]
+    assert [s for s, _e in blend(whole, anchored, line_of_word, heard, 2)] == [s for s, _e in anchored]
+
+
+def test_blend_takes_a_line_from_a_third_placement_when_it_fits_best():
+    from lyricvideo.precision import blend
+    line_of_word, heard = [0, 0, 1, 1], {0: 10.0, 1: 10.5, 2: 20.0, 3: 20.5}
+    whole = [(10.0, 10.4), (10.5, 10.9), (25.0, 25.4), (25.5, 25.9)]
+    anchored = [(5.0, 5.4), (5.5, 5.9), (16.0, 16.4), (16.5, 16.9)]
+    plain = [(8.0, 8.4), (8.5, 8.9), (20.0, 20.4), (20.5, 20.9)]
+    assert [s for s, _e in blend(whole, anchored, line_of_word, heard, 2, (plain,))] == [10.0, 10.5, 20.0, 20.5]
+
+
+def _placed(heard, line=((25.0, 25.1), (25.1, 25.2), (25.2, 25.3), (25.3, 25.4))):
+    from lyricvideo.precision import place_misplaced_lines_as_heard
+    times = [(10.0, 10.5), *line, (30.0, 30.5)]
+    return place_misplaced_lines_as_heard(times, [0, 1, 1, 1, 1, 2], heard)
+
+
+def test_a_line_crammed_far_from_where_it_was_heard_takes_the_heard_times():
+    placed = _placed({1: 20.0, 2: 21.0, 3: 22.0, 4: 23.0})
+    assert [s for s, _e in placed] == [10.0, 20.0, 21.0, 22.0, 23.0, 30.0]
+    assert all(e <= n for (_s, e), (n, _e) in zip(placed, placed[1:]))
+
+
+def test_heard_times_are_not_copied_where_they_prove_nothing():
+    crammed = [25.0, 25.1, 25.2, 25.3]
+    starts = lambda heard, **k: [s for s, _e in _placed(heard, **k)][1:5]
+    assert starts({1: 20.0, 2: 21.0}) == crammed                        # half the line was heard: not enough
+    assert starts({1: 23.8, 2: 23.9, 3: 24.0, 4: 24.1}) == crammed      # only a little off: the score would rise, not the accuracy
+    assert starts({1: 9.0, 2: 9.5, 3: 9.8, 4: 9.9}) == crammed          # would start before the line above it
+
+
+def test_a_line_that_starts_late_and_is_crammed_into_its_own_end_takes_the_heard_times():
+    """King of Pain's second to last line: it began 2.9 s late but its last word was only 0.6 s off."""
+    placed = _placed({1: 22.1, 2: 23.2, 3: 24.2, 4: 24.8})
+    assert [s for s, _e in placed][1:5] == [22.1, 23.2, 24.2, 24.8]
+
+
+def test_one_stray_word_heard_long_before_the_rest_does_not_move_a_line():
+    crammed = [25.0, 25.1, 25.2, 25.3]                                  # King of Pain's 'King of pain': 'King' 4 s too early
+    assert [s for s, _e in _placed({1: 20.5, 2: 24.9, 3: 25.2, 4: 25.4})][1:5] == crammed

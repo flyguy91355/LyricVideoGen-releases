@@ -1,6 +1,6 @@
 import pytest
 
-from lyricvideo.key_estimate import estimate_key_from_chords, parse_key, respell_chord_track
+from lyricvideo.key_estimate import estimate_key_from_chords, home_key, parse_key, respell_chord_track
 from lyricvideo.models import ChordEvent, ChordTrack
 
 
@@ -134,3 +134,17 @@ def test_respell_with_the_flats_box_off_uses_sharps_for_chords_and_key():
     t = track(("Bb", 4), ("Eb", 4), ("F", 4), key="Bb major")
     out = respell_chord_track(t, "Bb major", prefer_flats=False)
     assert [e.label for e in out.events] == ["A#", "D#", "F"] and out.key == "A# major"
+
+
+def test_power_and_sus_chords_do_not_pull_the_key_to_major():
+    t = ChordTrack([ChordEvent(i * 2, i * 2 + 2, c) for i, c in enumerate(["E5", "G5", "A5", "Em", "E5"])])
+    assert estimate_key_from_chords(t).name == "E minor"
+
+
+def test_home_key_reads_a_power_chord_as_the_triad_the_song_plays_there():
+    assert home_key(track(("E5", 4), ("Em", 4), ("G", 2), ("E5", 4))) == (4, "minor")
+    assert home_key(track(("E5", 4), ("G5", 2), ("E5", 4))) is None     # nothing says major or minor
+
+
+def test_a_diminished_chord_fits_the_major_key_it_belongs_to():
+    assert estimate_key_from_chords(track(("C", 4), ("Bdim", 2), ("Am", 2), ("G", 2), ("C", 4))).name == "C major"

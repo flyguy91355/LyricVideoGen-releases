@@ -87,15 +87,25 @@ class Song:
     lyrics_accuracy_concern: str = ""   # "" means check_lyric_accuracy() passed; non-empty = flagged
 
 
+EASY_DIR = "easychords"      # <song>/easychords: its EASY CHORD (capo) version
+BASS_DIR = "bassvideo"       # <song>/bassvideo: its bass player's version (bass_video.py)
+VERSION_DIRS = (EASY_DIR, BASS_DIR)
+
+
+def is_song_version(work_dir: Path) -> bool:
+    """A folder nested in a song's own, holding another video of that same song."""
+    return Path(work_dir).name in VERSION_DIRS
+
+
 def display_slug(work_dir: Path) -> str:
     """The slug to show/log for work_dir -- ordinarily just its own directory name, but an EASY CHORD
     (capo) variant's directory is always literally named "easychords" (nested inside its original song's
     own folder, owner 2026-09-23: "i dont need twice the folder"), which would collide across every song
     if used bare anywhere a slug needs to stay unique (e.g. cleared_log.py's history, upload_label()).
-    Falls back to "<parent>/easychords" in that one case; every other folder is unaffected."""
+    Falls back to "<parent>/easychords" for it and "<parent>/bassvideo" for the bass version; every other folder is unaffected."""
     work_dir = Path(work_dir)
-    if work_dir.name == "easychords":
-        return f"{work_dir.parent.name}/easychords"
+    if is_song_version(work_dir):
+        return f"{work_dir.parent.name}/{work_dir.name}"
     return work_dir.name
 
 
@@ -104,7 +114,7 @@ def original_song_dir(work_dir: Path) -> Path:
     song, audio and lyric timing with only the chords respelled, so whatever belongs to the SONG rather than to the video
     (its Whisper transcript, its key) lives in the parent folder. Any other folder is its own original."""
     work_dir = Path(work_dir)
-    return work_dir.parent if work_dir.name == "easychords" else work_dir
+    return work_dir.parent if is_song_version(work_dir) else work_dir
 
 
 def atomic_write_text(path: Path, text: str, encoding: str = "utf-8") -> None:

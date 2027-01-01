@@ -198,3 +198,23 @@ def test_rebuilding_the_easy_version_takes_the_songs_pictures_as_they_are_now(tm
     easy = renders[-1]
     for segment in build_image_timeline(easy["lines"], easy["chord_track"], 40.0):
         assert (easy_images / f"{segment.image_key}.png").exists(), segment
+
+
+# --- sus, diminished, power and slash chords (2026-12-27) --------------------------------------------------------------
+
+def test_a_new_chord_name_uses_its_simple_chords_picture():
+    assert instrumental_caption("Dsus4") == instrumental_caption("D/F#") == instrumental_caption("D5") == instrumental_caption("D")
+    assert instrumental_caption("Bdim") == instrumental_caption("Bm")
+    assert instrumental_caption("Am7") != instrumental_caption("Am")                     # sevenths keep their own picture
+
+
+def test_the_easy_version_uses_simple_shapes_and_passes_every_check(tmp_path, renders):
+    song_dir = _make_song(tmp_path / "work", labels=("Eb/G", "Absus2", "Bb5", "Cm", "Eb", "Eb", "Ab", "Bb", "Ddim", "Eb"))
+
+    assert pipeline.build_capo_variant(song_dir) is not None
+
+    labels = [e.label for e in renders[-1]["chord_track"].events]
+    assert labels == ["D", "G", "A", "Bm", "D", "D", "G", "A", "C#m", "D"]
+    assert pipeline.easy_variant_problem(song_dir / "easychords") == ""
+    for segment in build_image_timeline(renders[-1]["lines"], renders[-1]["chord_track"], 40.0):
+        assert (renders[-1]["image_dir"] / f"{segment.image_key}.png").exists(), segment

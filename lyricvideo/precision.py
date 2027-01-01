@@ -159,22 +159,22 @@ _ANCHORED_COST = 0.001         # ...and a tie goes to the whole-song pass
 _MAX_PLAUSIBLE_WORD_DURATION = 3.0     # intentionally the same threshold layout.py's _plausible_sung_intervals uses for
                                         # "implausible" -- generous even for a long held note; not imported from there since
                                         # this module is pure logic and layout.py is a render-layer one
-_IMPLAUSIBLE_DURATION_PENALTY = 1_000.0    # dwarfs any plausible sum of start-time errors, so a candidate whose own word
-                                            # runs on implausibly long never wins a line purely because its START times
-                                            # happen to tie or edge out the other candidate's (real: Boris the Spider,
-                                            # 2026-09-29 -- both candidates agreed on every start time for the last line, so
-                                            # the tie-break alone picked the one whose last word stretched a further 6.5 s)
+_IMPLAUSIBLE_DURATION_PENALTY = _CAP_SECONDS   # as bad as one wildly wrong word: it settles a line whose START times tie or
+                                        # nearly do (Boris the Spider, 2026-09-29: same starts, but one last word ran on
+                                        # 6.5 s further). At its old 1000 it outweighed everything: one word really held
+                                        # 3.6 s cost King of Pain four lines, each put 4-10 s early (2026-12-28)
 
 
 def blend(
     whole: list[tuple[float, float]], anchored: list[tuple[float, float]], line_of_word: list[int],
-    evidence: dict[int, float], line_count: int,
+    evidence: dict[int, float], line_count: int, others: tuple = (),
 ) -> list[tuple[float, float]] | None:
-    """Each line from whichever alignment sits closer to what was heard, choosing the combination with the least total
+    """`others`: further placements to choose from (the one anchored on the plain listening). Each line from whichever alignment sits closer to what was heard, choosing the combination with the least total
     error that keeps the lines in order (a dynamic-programming pass over the lines) -- weighted against a candidate
     whose own word runs on implausibly long, even when start times alone tie (see _IMPLAUSIBLE_DURATION_PENALTY).
     None only when the whole-song alignment itself is out of order."""
-    candidates = (whole, anchored)
+    candidates = (whole, anchored, *others)
+    picks = range(len(candidates))
     if any(whole[k][0] > whole[k + 1][0] for k in range(len(whole) - 1)):
         return None
     words_of: dict[int, list[int]] = {}
@@ -192,15 +192,15 @@ def blend(
         implausible = any(
             candidates[which][k][1] - candidates[which][k][0] > _MAX_PLAUSIBLE_WORD_DURATION for k in words_of[line]
         )
-        return sum(errors) + (_ANCHORED_COST if which else 0.0) + (_IMPLAUSIBLE_DURATION_PENALTY if implausible else 0.0)
+        return sum(errors) + _ANCHORED_COST * which + (_IMPLAUSIBLE_DURATION_PENALTY if implausible else 0.0)
 
     def in_order(previous: int, which_previous: int, line: int, which: int) -> bool:
         return candidates[which_previous][words_of[previous][-1]][0] <= candidates[which][words_of[line][0]][0]
 
-    best = [{w: (cost(lines[0], w), None) for w in (0, 1)}]
+    best = [{w: (cost(lines[0], w), None) for w in picks}]
     for i in range(1, len(lines)):
         row = {}
-        for w in (0, 1):
+        for w in picks:
             options = [
                 (best[i - 1][pw][0] + (_SWITCH_COST if pw != w else 0.0), pw)
                 for pw in best[i - 1] if in_order(lines[i - 1], pw, lines[i], w)
@@ -222,6 +222,54 @@ def blend(
     return [(s, min(e, mixed[k + 1][0]) if k + 1 < len(mixed) else e) for k, (s, e) in enumerate(mixed)]
 
 
+HEARD_LINE_SHARE = 0.8        # a line's heard times are used only when this share of its words was heard ...
+HEARD_WORD_GAP_SECONDS = 2.5  # no line is sung with a longer wait than this between its words
+HEARD_LINE_OFF_SECONDS = 2.0  # ... and its start, or its words typically, are further than this from them
+
+
+def place_misplaced_lines_as_heard(
+    times: list[tuple[float, float]], line_of_word: list[int], heard_at: dict[int, float],
+) -> list[tuple[float, float]]:
+    """A line every alignment got clearly wrong although nearly all its words were heard takes the times it was heard at, where
+    they fit between its neighbours (King of Pain, 2026-12-28: 'But it's my destiny...' was crammed into the held last note,
+    5 s late). Only then: the heard times also GRADE the song, so copying them wherever they differ a little would raise the
+    percentage without making anything more accurate."""
+    placed = list(times)
+    lines: dict[int, list[int]] = {}
+    for k, line in enumerate(line_of_word):
+        lines.setdefault(line, []).append(k)
+    for ks in lines.values():
+        got = [k for k in ks if k in heard_at]
+        if len(got) < max(3, HEARD_LINE_SHARE * len(ks)):
+            continue
+        if any(heard_at[b] - heard_at[a] > HEARD_WORD_GAP_SECONDS * (b - a) for a, b in zip(got, got[1:])):
+            continue                                            # a stray word, not this line being sung
+        off = [times[k][0] - heard_at[k] for k in got]          # crammed words: the line's start can be the worst of it
+        if max(abs(off[0]), abs(statistics.median(off))) <= HEARD_LINE_OFF_SECONDS:
+            continue
+        starts = []
+        for k in ks:
+            earlier, later = [g for g in got if g <= k], [g for g in got if g >= k]
+            if earlier and later:
+                a, b = earlier[-1], later[0]
+                starts.append(heard_at[a] + (heard_at[b] - heard_at[a]) * ((k - a) / (b - a) if b > a else 0))
+            elif earlier:
+                starts.append(heard_at[earlier[-1]] + 0.3 * (k - earlier[-1]))
+            else:
+                starts.append(heard_at[later[0]] - 0.3 * (later[0] - k))
+        low = placed[ks[0] - 1][0] if ks[0] else 0.0
+        high = placed[ks[-1] + 1][0] if ks[-1] + 1 < len(placed) else float("inf")
+        if starts != sorted(starts) or starts[0] < low or starts[-1] >= high:
+            continue
+        last = max(min(times[ks[-1]][1], high), starts[-1] + 0.3)
+        ends = [*starts[1:], min(last, high)]
+        placed[ks[0]:ks[-1] + 1] = list(zip(starts, ends))
+        if ks[0]:
+            before = placed[ks[0] - 1]
+            placed[ks[0] - 1] = (before[0], min(before[1], starts[0]))
+    return placed
+
+
 def _passes(precision: Precision) -> bool:
     # a line highlighted while nobody sings is definitely wrong; the 15% allowance is for shaky evidence, not for that
     return (precision.share >= NEEDED_SHARE and precision.off_lines <= MAX_OFF_LINE_SHARE * precision.lines
@@ -240,9 +288,10 @@ def choose_alignment(
     candidates = in_order or candidates             # a timeline that runs backwards cannot be rendered
     options = dict(candidates)
     if "whole-song" in candidates and "anchored" in candidates:
-        mixed = blend(candidates["whole-song"], candidates["anchored"], line_of_word, evidence, line_count)
+        others = {n: t for n, t in candidates.items() if n not in ("whole-song", "anchored")}
+        mixed = blend(candidates["whole-song"], candidates["anchored"], line_of_word, evidence, line_count, tuple(others.values()))
         if mixed is not None and mixed not in (candidates["whole-song"], candidates["anchored"]):
-            options = {"whole-song": candidates["whole-song"], "blended": mixed, "anchored": candidates["anchored"]}
+            options = {"whole-song": candidates["whole-song"], "blended": mixed, "anchored": candidates["anchored"], **others}
     scored = {
         name: measure([t[0] for t in times], line_of_word, evidence, line_count,
                       silent_lines(times, line_of_word, loudness or [], hop))

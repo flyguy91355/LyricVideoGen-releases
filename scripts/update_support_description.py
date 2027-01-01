@@ -31,6 +31,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
+from lyricvideo.bass_video import load_bass_marker
 from lyricvideo.chord_theory import load_easy_chord_capo_marker
 from lyricvideo.key_note import split_key_note, strip_song_key_line
 from lyricvideo.models import load_song
@@ -74,7 +75,8 @@ def _song_facts(work_dir: Path) -> tuple[str, str, str] | None:
         return None
     full_lyrics = "\n".join(line.text for line in song.lines)
     capo_info = load_easy_chord_capo_marker(work_dir)
-    title = capo_info["original_title"] if capo_info else song.title
+    marker = capo_info or load_bass_marker(work_dir)
+    title = marker["original_title"] if marker else song.title
     return title, _load_artist(work_dir), full_lyrics
 
 

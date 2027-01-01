@@ -26,6 +26,7 @@ NOTE_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
 MIN_GAP_SECONDS = 1.0
 MUSIC_FLOOR_DB = -30.0        # a stretch this far below the song's average level is silence, not music
 _FIFTH_STRENGTH = 0.5         # power chord: the fifth at least half as loud as the root...
+_THIRD_MARGIN = 0.1           # one third this much louder than the other says major or minor
 _BAR_MARGIN = 0.05            # ...and, for a single bar, clearly ahead of the third-loudest pitch class
 
 
@@ -54,8 +55,9 @@ def _merge(events: list[ChordEvent], min_seconds: float) -> list[ChordEvent]:
     return out
 
 
-def name_for_root(root: int, events: list[ChordEvent], minor_hint: bool) -> str:
-    """The triad the song itself plays on `root` most (by time); unused root -> the chroma's own third decides."""
+def name_for_root(root: int, events: list[ChordEvent], minor_hint: bool | None) -> str:
+    """The triad the song itself plays on `root` most (by time); unused root -> the chroma's own third decides, and with
+    no clear third (None) it is a power chord ("A5")."""
     major, minor = NOTE_NAMES[root], NOTE_NAMES[root] + "m"
     time = {major: 0.0, minor: 0.0}
     for e in events:
@@ -63,11 +65,11 @@ def name_for_root(root: int, events: list[ChordEvent], minor_hint: bool) -> str:
             time[e.label] += e.end - e.start
     if time[major] or time[minor]:
         return minor if time[minor] > time[major] else major
-    return minor if minor_hint else major
+    return NOTE_NAMES[root] + "5" if minor_hint is None else minor if minor_hint else major
 
 
-def power_chord_root(chroma: np.ndarray, margin: float = 0.0) -> tuple[int, bool] | None:
-    """(root, minor third louder than major third) when the loudest pitch class's fifth is the second loudest (by
+def power_chord_root(chroma: np.ndarray, margin: float = 0.0) -> tuple[int, bool | None] | None:
+    """(root, minor third louder than major third -- None when neither clearly is) when the loudest pitch class's fifth is the second loudest (by
     `margin` over the third loudest); None otherwise."""
     peak = float(chroma.max())
     if peak <= 0:
@@ -77,7 +79,8 @@ def power_chord_root(chroma: np.ndarray, margin: float = 0.0) -> tuple[int, bool
     root, fifth = order[0], (order[0] + 7) % 12
     if order[1] != fifth or c[fifth] < _FIFTH_STRENGTH or c[fifth] - c[order[2]] < margin:
         return None
-    return root, bool(c[(root + 3) % 12] > c[(root + 4) % 12])
+    third = float(c[(root + 3) % 12] - c[(root + 4) % 12])
+    return root, None if abs(third) < _THIRD_MARGIN else third > 0
 
 
 def _stem_level_db(path: Path) -> Callable[[float, float], float]:

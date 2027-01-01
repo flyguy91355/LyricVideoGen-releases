@@ -37,8 +37,17 @@ def test_compose_makes_a_1280x720_jpeg_under_the_limit_with_a_clear_corner(tmp_p
         assert img.size == (1280, 720) and img.format == "JPEG"
         corner = img.crop((1140, 650, 1280, 720))                   # YouTube's duration badge: nothing of ours there
         assert corner.getpixel((70, 35))[0] > 150                  # still the picture, not text/outline
-        tag = img.getpixel((60, 80))
-        assert tag[0] > 150 and tag[1] < 60                         # the red PLAY ALONG tag, top-left
+        left, right = img.getpixel((60, 80)), img.getpixel((685, 80))   # the channel's tag, blue to pink (owner, 2026-12-28)
+        assert left[2] > 200 and left[0] < 80 and right[0] > 200 and right[1] < 110
+
+
+def test_the_channel_tag_never_runs_under_the_chord_charts():
+    for n in (1, 4, 6, 12):
+        edge = th.chord_panel_geometry(n)[5] - 16
+        img = solid((0, 200, 0))
+        th.draw_tag(img, "PLAY ALONG VIDEOS", edge, None)
+        painted = [x for x in range(1280) if img.getpixel((x, 82)) != (0, 200, 0)]
+        assert 40 < painted[0] < 50 and 400 < painted[-1] <= edge
 
 
 def test_a_long_title_is_shown_whole_in_a_narrow_font(tmp_path):

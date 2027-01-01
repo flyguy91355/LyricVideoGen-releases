@@ -39,18 +39,20 @@ from datetime import date, datetime, time, timedelta
 from pathlib import Path
 
 from .assemble import rendered_stream_seconds
+from .bass_video import bass_version_problem, load_bass_marker
 from .chord_theory import load_easy_chord_capo_marker
 from .gear_links import gear_block_for_video, split_gear_block
+from .guitar_tuning import saved_tuning
 from .key_decision import KeyNotConfirmed, confirmed_key_for_upload
 from .key_note import split_key_note, strip_song_key_line
-from .models import load_song
+from .models import BASS_DIR, display_slug, is_song_version, load_song, original_song_dir
 from .pipeline import slugify
-from .youtube import reserved_publish_datetimes, set_thumbnail, upload_video
+from .youtube import publish_moment, reserved_publish_datetimes, set_thumbnail, upload_video
 from .youtube_metadata import (
-    build_easy_chord_title, build_play_along_title, generate_video_metadata, is_valid_youtube_title,
+    LEAD_GUITAR_LINE, bass_description_line, bass_tags, easy_chords_line, build_bass_title, build_easy_chord_title, build_play_along_title, generate_video_metadata, is_valid_youtube_title,
 )
 from .youtube_state import (
-    EASY_CHORD_SUBDIR, STATE_FILENAME, YoutubeState, save_youtube_state, uploaded_song_dirs,
+    STATE_FILENAME, YoutubeState, load_youtube_state, save_youtube_state, uploaded_song_dirs,
 )
 
 log = logging.getLogger("playalongvideoproduction")
@@ -118,11 +120,44 @@ def is_ai_day(day: date, every: int) -> bool:
     return (day - _AI_DAY_ANCHOR).days % every == 0
 
 
+def _version_times(settings) -> list[time]:
+    text = getattr(settings, "youtube_version_upload_times", "") or ""
+    return parse_upload_times(text) if _TIME_RE.search(text.split(",")[0]) else [time(12, 0), time(15, 0)]
+
+
+def _clock(moment: datetime, tz) -> datetime:
+    return moment.astimezone(tz) if moment.tzinfo is not None else moment
+
+
+def version_slot(now: datetime, song_at: datetime | None, claimed: list[datetime], settings, tz=None) -> datetime:
+    """When a song's bass or EASY video goes public (owner, 2027-01-01: "1 song a day.. the guitar, bass, and easy"): on the
+    song's own day at a time of youtube_version_upload_times, after the song; the next free one once that day is over.
+    `song_at`: when the song itself goes, or went, public (None: not known)."""
+    local = _clock(now, tz)
+    after = max(local, _clock(song_at, tz)) if song_at is not None else local
+    taken = {(c.date(), c.hour, c.minute) for c in (_clock(d, tz) for d in claimed)}
+    day = after.date()
+    while True:
+        for t in _version_times(settings):
+            slot = _slot_datetime(day, t, now.tzinfo is not None, tz)
+            if slot > after and (day, t.hour, t.minute) not in taken:
+                return slot
+        day += timedelta(days=1)
+
+
+def _without_versions(claimed: list[datetime], settings, tz) -> list[datetime]:
+    """The claims of songs alone: a song's bass and EASY videos never use up another song's day."""
+    songs = {(t.hour, t.minute) for ai in (False, True) for t in publish_lane([], settings, ai, tz)[1]}
+    versions = {(t.hour, t.minute) for t in _version_times(settings)} - songs
+    return [d for d in claimed if (_clock(d, tz).hour, _clock(d, tz).minute) not in versions]
+
+
 def next_slot_for(now: datetime, claimed: list[datetime], settings, ai_song: bool, tz=None) -> datetime:
     """The publish slot for a new upload. With Settings.youtube_ai_every_days = N (owner, 2026-12-25: "publish just 1 song
     a day, every 3rd day will be an ai song"), every Nth day belongs to our own AI songs and the others to everything else;
     a video of either kind already on a day uses up that day. An AI day with no AI song ready stays open for one.
     0: the separate daily times of publish_lane."""
+    claimed = _without_versions(claimed, settings, tz)
     lane_claims, times = publish_lane(claimed, settings, ai_song, tz)
     every = ai_day_interval(settings)
     if not every:
@@ -264,6 +299,19 @@ def compute_next_publish_slot(
 DESCRIPTION_PLACEHOLDER = "{description}"
 
 
+def shows_guitar_tab(work_dir: Path, video_path: Path) -> bool:
+    """True when the video was made with the guitar tab on it: the song's guitar notes are written down just before the first
+    video that shows them, so a video older than they are (or a song without them) has none."""
+    from .band_parts import GUITAR_FILE
+
+    try:
+        return Path(video_path).stat().st_mtime >= (Path(original_song_dir(work_dir)) / GUITAR_FILE).stat().st_mtime
+    except OSError:
+        return False
+
+
+
+
 def _template_parts(template: str) -> tuple[str, str]:
     """(top, bottom) of a support template: the text before and after the {description} marker. A template with
     no marker is all "bottom" -- the block simply goes below the description, as it always used to."""
@@ -344,12 +392,16 @@ class EasyChordVersionStale(KeyNotConfirmed):
     changed) -- it must be made again before it may upload. A KeyNotConfirmed, so every existing handler still applies."""
 
 
+class BassVersionStale(KeyNotConfirmed):
+    """A bass video that no longer matches its song (redone since): it must be made again before it may upload."""
+
+
 def _easy_chord_problem(work_dir: Path, capo_info: dict, settled_key: str, song) -> str:
     """Why this EASY CHORD version may not upload as it is ("" when it is fine). Cheap and deterministic -- run BEFORE
     any paid Claude call (issue #7 review, F086: a stale EASY folder paid for its description every 20 minutes, then
     was refused). Keys are compared as keys, not strings ("D# major" is "Eb major"); a nested `<song>/easychords`
     version's chords must still be exactly the song's own chords shifted by its capo (chord_theory.capo_track_matches)."""
-    from .chord_theory import capo_track_matches
+    from .chord_theory import capo_track_matches, simplify_chord_track
     from .key_estimate import parse_key
 
     if not isinstance(capo_info, dict):
@@ -371,7 +423,7 @@ def _easy_chord_problem(work_dir: Path, capo_info: dict, settled_key: str, song)
             parent = load_song(parent_timed)
         except Exception as e:
             return f"its song's own chords could not be read to check it ({type(e).__name__}) -- nothing was uploaded."
-        if not capo_track_matches(parent.chord_track, song.chord_track, capo_fret):
+        if not capo_track_matches(simplify_chord_track(parent.chord_track), song.chord_track, capo_fret):
             return (
                 f"its chords are no longer the song's own chords shifted by capo {capo_fret} (the song was redone "
                 "since) -- make the EASY CHORD version again before uploading it."
@@ -571,7 +623,13 @@ def _schedule_upload_locked(youtube_client, anthropic_client, work_dir: Path, se
     # song clearly separate everywhere, not just in the filename. Claude is given the CLEAN original
     # title (never the "EasyChords"-suffixed one) so its description prompt never mentions the suffix.
     capo_info = load_easy_chord_capo_marker(work_dir)
-    if capo_info is not None:
+    bass = load_bass_marker(work_dir) if work_dir.name == BASS_DIR else None
+    if work_dir.name == BASS_DIR:
+        problem = bass_version_problem(work_dir)
+        if problem:
+            raise BassVersionStale(f"{work_dir.parent.name} (bass video): {problem}")
+        planned_title = build_bass_title(bass["original_title"], artist)
+    elif capo_info is not None:
         problem = _easy_chord_problem(work_dir, capo_info, settled_key, song)
         if problem:
             label = work_dir.parent.name if work_dir.name == "easychords" else work_dir.name
@@ -592,25 +650,33 @@ def _schedule_upload_locked(youtube_client, anthropic_client, work_dir: Path, se
     video_path = work_dir / f"{slugify(song.title)}.mp4"
     # Issue #7: a cut-short video (picture far shorter than its audio) must never go out -- refused here, before the
     # paid description call and before any YouTube call (IncompleteVideo).
-    song_label = f"{work_dir.parent.name}/easychords" if work_dir.name == "easychords" else work_dir.name
+    song_label = display_slug(work_dir)
     check_video_complete(video_path, song_label)
     # Every picture the video shows was checked, here if not before. A bad one is replaced and the video made again, once;
     # that new video then goes through every check above again (BadPictures: held; PicturesNotChecked: waits).
     if check_pictures_before_upload(work_dir, song, song_label, settings, remake=remake_bad_pictures):
         return _schedule_upload_locked(youtube_client, anthropic_client, work_dir, settings, now, remake_bad_pictures=False)
-    metadata_title = capo_info["original_title"] if capo_info else song.title
+    metadata_title = (bass or capo_info or {}).get("original_title") or song.title
     ai_kind = ai_song_kind(work_dir)    # any AI song is labeled AI; only our own (AI_OWN) uses the AI times
     ai_song = ai_kind == AI_OWN
-    title, description, tags = generate_video_metadata(anthropic_client, metadata_title, artist, full_lyrics, ai_song=ai_kind)
+    title, description, tags = generate_video_metadata(anthropic_client, metadata_title, artist, full_lyrics, ai_song=ai_kind, bass=bass is not None)
+    if bass is not None:
+        title, tags = planned_title, bass_tags(tags)
+        description = f"{description}\n\n{bass_description_line(bass['strings'], settled_key)}"
     if capo_info is not None:
         title = planned_title
         # The settled key's own spelling (an older marker may say "D# major" for the same key as "Eb major"). Owner,
         # 2026-09-29: the description reads song-info-first; this capo/shape line -- real info the badge alone
         # doesn't convey -- comes right after it, never before.
-        description = (
-            f"{description}\n\nEASY CHORDS version -- Capo {capo_info['capo_fret']}, play it in "
-            f"{capo_info['shape_key']} shapes (original key: {settled_key})."
-        )
+        easy_line = easy_chords_line(capo_info["capo_fret"], capo_info["shape_key"], settled_key, shows_guitar_tab(work_dir, video_path))
+        description = f"{description}\n\n{easy_line}"
+    elif bass is None and shows_guitar_tab(work_dir, video_path):
+        description = f"{description}\n\n{LEAD_GUITAR_LINE}"
+    tuning = saved_tuning(original_song_dir(work_dir), (capo_info or {}).get("original_key") or song.chord_track.key)
+    if bass is not None or capo_info is not None:
+        tuning = tuning.in_standard()
+    if tuning.description_note:             # a record off pitch (Red House); most songs have none (owner, 2026-12-29)
+        description = f"{description}\n\n{tuning.description_note}"
     # A plain video's own Key/BPM badge is already guaranteed correct (settled before any upload, same key the
     # render used) -- restating it in text would be redundant on every single video. Owner, 2026-09-29: "the key
     # if you need one, not all do if there correct." No song_key_line() here; a real correction (the badge was
@@ -622,9 +688,14 @@ def _schedule_upload_locked(youtube_client, anthropic_client, work_dir: Path, se
     description = render_description(support_text, description, gear)
 
     if settings.youtube_privacy == "public":
-        work_root = work_dir.parent.parent if work_dir.name == EASY_CHORD_SUBDIR else work_dir.parent
+        work_root = original_song_dir(work_dir).parent
         known = [state.video_id for _slug, _path, state in uploaded_song_dirs(work_root)]
-        slot = next_slot_for(now, reserved_publish_datetimes(youtube_client, known), settings, ai_song)
+        claimed = reserved_publish_datetimes(youtube_client, known)
+        song_state = load_youtube_state(original_song_dir(work_dir)) if is_song_version(work_dir) else None
+        if song_state is not None:
+            slot = version_slot(now, publish_moment(youtube_client, song_state.video_id), claimed, settings)
+        else:
+            slot = next_slot_for(now, claimed, settings, ai_song)
         video_id = upload_video(
             youtube_client, video_path, title, description, tags,
             privacy="private", publish_at=slot,

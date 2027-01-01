@@ -218,7 +218,9 @@ def resolve_batch_items(files: list[Path], work_root: Path) -> list[BatchItem]:
             audio_path=audio_path, title=title, work_dir=work_dir,
             # A held-before-video song, or one the owner removed from review, counts as processed: a Batch leaves it alone.
             already_done=final_video.exists() or held_before_video(work_dir) or work_dir.name in load_dismissed("flagged"),
-            resume_stage="fetch_lyrics" if has_stems else "identify",
+            # A finished song's stems were removed after its video (stems.py): run_pipeline makes them again, and starting
+            # at identify would replace its song_info.json.
+            resume_stage="fetch_lyrics" if has_stems or (final_video.exists() and (work_dir / "song_info.json").exists()) else "identify",
         ))
     return items
 

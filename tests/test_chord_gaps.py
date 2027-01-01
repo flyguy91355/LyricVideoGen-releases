@@ -18,7 +18,7 @@ def _loud(_a, _b):
 
 
 def test_a_root_with_its_fifth_second_loudest_is_a_power_chord():
-    assert power_chord_root(_chroma(E=1.0, B=0.8, F=0.5)) == (E, False)
+    assert power_chord_root(_chroma(E=1.0, B=0.8, F=0.5)) == (E, None)
 
 
 def test_a_muddy_bar_is_not_read_as_a_power_chord():
@@ -66,3 +66,9 @@ def test_silence_and_short_gaps_stay_no_chord_and_never_run_the_full_mix():
                                         bar_chroma=lambda a, b: _chroma(E=1.0, B=0.8))
 
     assert result is track and filled == 0
+
+
+def test_a_power_chord_with_no_clear_third_keeps_its_own_name():
+    assert name_for_root(A, [ChordEvent(0, 10, "Em")], minor_hint=None) == "A5"
+    assert name_for_root(E, [ChordEvent(0, 10, "Em")], minor_hint=None) == "Em"         # the song says which it is
+    assert power_chord_root(_chroma(E=1.0, B=0.8, G=0.4)) == (E, True)

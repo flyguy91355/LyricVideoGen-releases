@@ -5487,3 +5487,328 @@ DLLs on PATH (torchcodec) -- an environment requirement, not a code one.
   old separate daily times). `next_slot_for`: with N, days counted from a fixed AI day (2026-12-27) belong to AI songs, the
   rest to band songs, and any video on a day (either kind, any time) uses that day up. An AI day with no cleared AI song
   stays empty rather than taking a band video, so a song cleared later can still use it.
+
+## 2026-12-27 -- Accurate chords (part 1 of the accuracy overhaul; spec 2026-12-25, plan 2026-12-26)
+
+- Owner: chords must be accurate, checked against outside sources. crema alone (one listen, five chord types) gave way to
+  four listens + beats + published charts, weighed per chord (`accurate_chords.py`).
+- First 20-song test failed the bar (at least half of today's bad time gone, blank <= 2%, no song > 1 point worse): one
+  blended web chart outvoted four listens (Something), Landslide/Desperado got worse. Owner: "your using 1 website? when
+  there are probably hundreds". Now one chart PER website (4-10 a song, 15-19 cents measured, cap 30 approved), each lined
+  up alone; identical charts = one vote; major/minor voted by charts + listens; three listens overrule only when they
+  outvote the charts and the recording is nearer to their chord.
+- Second test, wrong + blank share of the scored time: first 20 songs (17 scorable) 15.4 + 7.8% -> 5.2 + 0.0%; ten songs
+  never used while building (8 scorable) 11.1 + 6.3% -> 5.5 + 0.0% -- 5.6% after the one-vote-per-website fix below, which is
+  50.4 s wrong against the 49.4 s the bar allows: a miss by one second, put to the owner. No song more than 1 point worse. Left out: Ain't
+  Talkin', Pour Some Sugar and Long and Winding Road (their other sources did not agree), and two AI songs.
+- The test leans towards the new method: its answers are charts from OTHER websites, timed by the same lining-up code.
+  Paint It Black sits between two keys; its answers are named as published (Em), so today's 88% wrong there is mostly
+  naming (without it: 11.6 + 8.2% -> 5.4 + 0.0%).
+- `CONFIDENCE_FLOOR` 0.6: no scored song was over 15% wrong and all 30 came out 0.64-0.94, so nothing measured sets it more
+  tightly. A held song keeps its chords; Render Anyway makes the video without listening again.
+- Final review found: a chord-held song uploaded itself once Render Anyway made its video (the doubt lived only in the
+  held marker the render removes) -> `chord_doubt.json`, ended only by the owner's approval or surer chords; two charts of
+  one website in one reply were two votes -> the better-fitting one counts; snapping used the local beat gap (a hole moved
+  a chord 2.5 s); Cb/Fb/E#/B# lost a chart's section; a new AI song was paid for before the disk check.
+- The first real run got no chart from its one look (a reply that could not be read) where five were found the day before:
+  every readable chart of a damaged reply is kept now, an empty first look is tried once more, and a song left without
+  charts is warned about.
+- 12-27, owner on the Pinball Wizard test: "sung melody is way off. lots of time they're singing and nothing in the melody
+  line". Measured on 12 songs: 25-75% of the loud singing had a note (Pinball Wizard 28%): Basic Pitch's note list misses
+  much of it, and the two-finders-must-agree check then hid about half the rest, whole lines at a time. Replaced by
+  `sung_melody.follow_melody` (evidence of both added up, best path per line, each word its own note): 91-98%, and repeated
+  lines give the same note as often as before (about 61-63%). Tried and dropped: holding a line near its median (more octave
+  slips). Known: harmony lines can follow the other singer, some notes an octave off, rap gets the pitch of speech.
+- 12-27, the play screen (owner: "line up all the now lines", "more professional looking", "With the neck"): one panel, one
+  NOW line, a scrolling chord row in place of NOW/NEXT, bar numbers, key/tempo/time signature badge in Roboto (Apache 2.0,
+  shipped). The old bar moved chords at another speed than the tab, so nothing lined up.
+- Bars: 40 songs measured. The beat finder's own bar lines agreed for 80% of bars in only about half of the 4/4 songs (half bars
+  heard as whole ones); the best steady count fits every clear song 0.8-1.0 and wrong counts below 0. Shown: 38 of 40 time
+  signatures (3 are our own AI songs, with nothing published to compare). Left off: Everybody Hurts and Unchained Melody, beats too loose.
+- With 21 chords (Pinball Wizard) the chart boxes were too small to read; on the play screen a crowded chart may run 0.67 of the
+  width (`WIDE_ROW_WIDTH_FRAC`), about a third bigger, still clear of the Like / Subscribe buttons.
+- **Bass row (12-27).** Spec part 3 (bass). One Demucs 6-stem split now serves guitar and bass (`band_parts.py`, `band_parts.json`,
+  was `guitar_part.json`). `bass_part.py`: best one-note path through Basic Pitch's strengths + pYIN, a note pYIN does not confirm is
+  left out (Basic Pitch alone hears 4-13% an octave high). A repeated note is split only at a note start that is also a rise in
+  loudness (`ATTACK`): without it My Girl had 492 notes, with it 359, and 0.61 -> 0.81 of them on the eighths. Four strings, tuned
+  down or a low B only when 2% of the notes go there. A song with no bass (Landslide) has no row. The capo never moves it.
+  Checked against published tabs (guitartabs.cc, private): the tabs of one song disagree with each other as much as with us, so the
+  spec's "90% of the notes right" could NOT be measured. At chord changes the bass plays a note of the chord 76-100% of
+  the time on the band songs measured; Paint It Black (57%, cut 0.40 of a half step flat) is below `MIN_CHORD_SHARE` (0.65; chance
+  is a third) and gets no row (`goes_with_chords`). `in_tune` makes Basic Pitch follow the record's own tuning as pYIN does.
+  Weakest: how often a held note is plucked again, and slides written as short notes.
+- **Strum row (12-27).** Spec part 4. `strum_pattern.find_strumming`: strums of the strummed stretches (guitar_part) go to slots
+  of a beat (sixteenths, eighths when too fast, thirds when swung), minus the song's constant lateness; a DP splits each run of
+  bars into sections (>= 4 bars) and a section's pattern is every slot struck in half its bars. A bar with a third or less of its
+  pattern is a stop: only what was heard. Short stretches borrow a pattern the song has elsewhere. Measured share of the strums
+  heard that the pattern has: Pinball Wizard 85%, My Girl 83%, Wish You Were Here 87%, Wild World 83%;
+  unseen: And I Love Her 90%, Karma Police 83%. Below 80% over the song
+  (Hungry Heart 79%, String in My Hands 74%, Lithium and Say It Ain't So: no pattern) or fingerpicked (Landslide):
+  no row. Direction is hand motion, not heard. Published patterns dropped: lessons disagree and search gives no timing.
+- **Guitar row through the whole song (12-27).** Owner: "there are parts of the lead guitar, when theres singing, that is left
+  out ... the lead guitar plays the whole song". The row held checked solos only; the separated guitar sounds in 93-96% of the
+  singing on the songs measured. `guitar_part.py`: strikes from Basic Pitch's note starts; a strike must stand out (`STRIKE_RISE`),
+  or ripples between strums counted too (8 a second, spread evenly over the 16ths; now 2-4 a second, My Girl 97% on the 8ths).
+  Strummed or picked: how many notes start together did NOT tell them apart once ripples were gone (overtones); how alike
+  neighbouring strikes are does: 0.88-0.95 all through Pinball Wizard, 0.67-0.74 in My Girl's riff, and Wish You Were Here
+  switches at 88 s, where its strumming comes in. Landslide (fingerpicked, 0.83-0.88) set the cut at 0.865 over 6 s either side:
+  strummed parts found 94-100%, picked ones called strummed 0-5% on those four songs. My Girl's riff comes out as C D E G A C in open position (A3 D0 D2 G0 G2 B1): the pentatonic riff lessons describe, exact tab not compared.
+- The key's root on the neck: same grey as the other notes with a ring around it (owner), kept around a lit chord note too.
+
+## 2026-12-28 -- The play-along screen made simple
+
+Owner: "it seems so cluttered"; the finger charts "massivly too big"; "i like it better without the melody"; the pictures
+fitted "as long as there not stretched out". Stills of 11 YouTube guitar videos: none has more than one tab row.
+- Rows now: chords, strum arrows, one guitar tab up the whole time (string gap 24 -> 33). Melody, neck and bass are boxes in
+  Settings, off; the two old show_ boxes were NOT reused (the owner's saved file has them on) and steer the old screen only.
+- Panel top: 700 of 1080 with one tab, 890 with none, 632 with more rows or the neck. It travels as `tab_strip` (a float).
+- `chord_cards.py` replaces the chart of every chord (21 on Pinball Wizard): the chord now and the next three, 140 x 168.
+- Lyrics: the old centred scroll ran long lines behind the charts. Placed by first row now: the current line rises by exactly
+  its own height, so its last row is always clear and the next line arrives where it started. Default 70 (the old size setting,
+  41 for the owner, is the old screen's); 76 as in the mockup did not fit three rows between charts and panel.
+- `picture_fit.fit_whole`: 1344 x 768 into 1920 x 700, a blurred dark copy at the sides. The old full-frame resize stretched
+  pictures 2% wide. Dimmed to 0.68 as in the pictures he approved.
+- `solo_spans`: a break counts as a solo only where its notes follow each other; elsewhere the guitar row keeps its strums.
+
+## 2026-12-28 -- Bass videos and our own bass finder
+
+Owner: "i surly dont know why you cant hear the bass of a song ... design one yourself"; "I love the bass video you did".
+- `bass_part.py` no longer reads Demucs' 6-stem bass (And I Love Her: none at all). It takes the music without the voice, drops
+  drum hits (HPSS), scores each note as the LOWEST line (own overtones for it, an octave below against it) and follows the best
+  path with pYIN of everything under 230 Hz. About 30 s and 1.2-1.7 GB a song.
+- `bass_line` lets the chords in at drawing time: a note only one method heard fills a gap if the chord has it; up to 12% of
+  notes under the E string go up an octave; notes under 0.17 s a half step off are slides.
+- Share of chord changes where the bass plays a chord note, whole songs, heard notes only -> as written: My Girl 87 -> 87%, Something 78 -> 86,
+  Karma Police 81 -> 87, And I Love Her 92 -> 92, Let It Be 88 -> 87, In My Life 86 -> 93, Hungry Heart 84 -> 87.
+- Paint It Black: 8%, but 74% one half step down (written 79%). The record is between two keys, named one way by the chords, the other by the
+  finder. `bass_line` tries -1/0/+1; no other song passes 14% when moved. Landslide (no bass) fails the chord check at 55%.
+- `bass_video.py`: `<song>/bass/<slug>-bass.mp4`, the song's own pictures, one four-string row (panel from 716, gap up to 50).
+  In no list and never uploaded: that comes with spreading a song's videos out. The song's next render sets an old one aside.
+- `band_parts.json` became `guitar_part.json` and `bass_part.json`, so a main video never waits for the bass.
+- A minor chord on a major key's raised first or fifth step keeps that letter: C#m (not Dbm) in Something's bridge, key of C.
+
+## 2026-12-28 -- Solos cleaned up: one line, slides and bends
+
+Owner: "Clean up the solos" (frets jumping 12 -> 6 and back; slides and bends shown as separate notes).
+- Why they jumped: `one_line` took the stronger of two overlapping notes, so chord tones under the solo, overtones and vibrato got in;
+  and `place_on_neck` liked low frets, so open strings turned up in the middle of a solo (22 of 107 notes in Something).
+- `solo_line.py`: the best connected line through every note heard; a repeat without a pick stroke is the same note; a different note
+  without one is a slide, a bend or a hammer-on by how long its pitch takes to arrive. `place_solo` moves a four-fret hand.
+- Made-up solos with KNOWN notes over real backing music (right / extra notes). Eight used for choosing the settings: 90% / 13-16% -> 95% / 2-6%.
+  Eight never used for it: quiet band 89% / 14% -> 91% / 1%, loud band 86% / 19% -> 88% / 11%. Real solos have no answer key.
+- Tried and dropped: following Basic Pitch's frames with pYIN as the singer and bass are. Fine alone, but with a loud band it fell to the
+  rhythm guitar underneath (80% / 25%). A bend INTO a note from nowhere can't be told from noise; it is not drawn.
+- `melody_tab.json` version 5: a note's sixth field says how it was reached. `one_line` is gone; `place_on_neck` still places the sung melody.
+
+## 2026-12-28 -- Bass videos ready for YouTube
+
+Owner: "Start the bass videos" (their own title, description, thumbnail and place in the upload lists).
+- `<song>/bass/` became `<song>/bassvideo/`, a song version like `easychords` (`models.VERSION_DIRS`, `is_song_version`); every place that
+  tested for the name "easychords" to find the song now asks `original_song_dir`. ("bass" alone could be a song's own folder.)
+- It holds its own words, timing, chords, song_info, pictures and `bass_version.json` (clean title, string names). `bass_version_problem`: words,
+  timing, chords or key changed since -> out of Pending, in Flagged with Rebuild bass video, refused by `schedule_upload` (`BassVersionStale`).
+- Title `{title} - {artist} - (BASS Play Along with Tabs & Lyrics)`; a fixed line names the strings and key; bass search tags first; the prompt
+  forbids "note for note" (the first real draft said it). Thumbnail: the song's picture, BASS TABS badge, no guitar chord shapes.
+- Playlists: All, BASS, artist, genre; never EASY/3/4 CHORD. Gear links: everyday gear only, no guitar strings.
+- Neither the 20-minute retry nor the waiting-AI upload sends one: right after its song it would publish the same song twice in a row. That ends
+  when a song's three videos are spread out.
+
+Thumbnail tab (owner, 2026-12-28: "show the bass tabs in the thumbnail"): a dark strip across the bottom with a run of the
+song's real notes, placed as its video places them (`thumbnail_job._bass_tab`: the run best spread over the strings, no long pause;
+`thumbnail.draw_tab`). "Make it look like it's scrolling": a lit note on a NOW line, two fading past it, the rest streaming in
+from the right edge with streaks behind them, spaced by the song's rhythm (`tab_spots`). Read only from the saved
+`bass_part.json`; unreadable or too few notes -> the thumbnail without it. The title and artist stay above the strip.
+
+Thumbnail look (owner, 2026-12-28, "All new videos"): the style A/B tested since 2026-11-15 replaces the red tag -- PLAY ALONG
+VIDEOS on the logo's blue -> purple -> pink at 68 px (`thumbnail.draw_tag`; smaller only beside a wide chord panel) and dark
+outlines with a hard shadow on the title and artist (`_words`). A song folder that already has a thumbnail.jpg keeps it;
+`thumbnail_job.redraw_thumbnail` draws it again in this look at no cost. Videos already on YouTube are not touched.
+
+## 2026-12-28 -- Lyric timing from both listenings, and a new subject for every AI song
+
+**Timing.** King of Pain, the first trial song, was held at 86%. The owner: "if you can work on it to get it to 93%, why cant
+you work on it until its 100%?" What was wrong, line by line: the hinted listening skipped 27 s near the end; blend()'s
+penalty of 1,000 for a word over 3 s threw out four right lines because one word really is held 3.6 s; and the closing repeats
+were counted one line off, which the gate missed because it matched them to the neighbouring copy. Now `_align_lyrics` places
+the lines from the plain listening as well, blend() chooses per line among three placements, the long-word penalty equals one
+wildly wrong word, and `place_misplaced_lines_as_heard` moves a line only when 80% of its words were heard together over 2 s
+from where it was put (closer ones are left alone: those words also grade the song, so copying them would raise the score, not
+the accuracy). King of Pain: 96%; the two lines still marked off are placed right and were misheard.
+Twelve real songs, old against new: no score fell, six rose (Love Child 71 -> 79%, Hard to Handle 92 -> 97%); lines over 1 s
+from lrclib's own times, which the listener has no part in, 44 -> 31. The Best of My Love has 3 more such lines (6 -> 9).
+Tried and removed, each hurt a real song: filling the hinted listening's gaps from the plain one (Faith), dropping lines heard
+in a split second (Trampled Under Foot), judging silence against a fade-out; rescuing lines before choosing the placement let a
+worse one win (Lithium: the score rose while its "Yeah, yeah" lines moved 2-6 s off).
+
+**AI song subjects.** The owner: "the theame of the songs are alot a like". 91 of 96 songs were about realizing something, a
+third each in cars or at home; the prompt asked for "everyday and relatable". `song_maker.THEMES` (40 subjects) and `TELLINGS`
+(10 ways to tell one): `next_theme` repeats no subject until 32 others were used (`song_themes.json`). Scheduled songs only;
+Create a Song keeps the About the owner types.
+
+## 2026-12-28 -- "im not sure the guitar notes and chords are in sync" (King of Pain)
+
+The video keeps time with the song (constant offset, no drift; strums light within 0.05 s). One real fault: when a chord came in
+just before a bar line, the guitar row wrote its frets again on that bar's SECOND strum, off the line. `lay_out_guitar` now
+counts the bar as written. The lyric space's bottom edge fades over a longer stretch, so a row still coming up no longer looks cut.
+
+Tried and removed: moving a chord change to where the listens hear it (with the music's own notes agreeing). It looked right
+on King of Pain, but on the 25 songs with hand-checked chords 15 got worse and one better. Do not retry without a new source.
+Red House has no bass video: `MIN_CHORD_SHARE` refused it (56%); its bass part was played on a six-string guitar.
+
+## 2026-12-29 -- "massive amount of lead is missed", "the song is full of bass", the tuning must be known (Red House)
+
+- **Cause of the missing lead:** the record plays about 45 cents flat, so its notes fell between the ones Basic Pitch listens for:
+  most were lost, the rest smeared into "strumming". 11 of 63 sampled songs are more than 20 cents off. `in_tune.py` measures it
+  (`cents_off`) and brings a copy in tune before the guitar, solo and melody listens; times go back to the real recording.
+  Red House: 244 -> 1,062 notes heard; against a published tab (in order, luck 11-14%) the screen went from 11% to 32% of the
+  intro and 7% to 21% of the solo. Two guitar models (guitar-gaps, guitar-fl) did no better once in tune: not used.
+- **Lead over strumming** (`lead_over_strums`): a line mostly outside the strummed chord's own notes is written as notes.
+  False ones on two strummed songs: 1 of 248 and 0 of 339.
+- **Bass:** `MIN_CHORD_SHARE` 0.65 refused Red House (56%, a walking line). Chance is about a fifth over 15 songs, so it is now
+  "more than half". Two higher notes sounding together could be read as a low one that was never played: raised an octave
+  (`PHANTOM_DB`). A bass line up in the guitar's range is left out of the guitar row (`without_bass_line`). This replaces the
+  12-28 note that Red House has no bass video.
+- **Tuning** (`guitar_tuning.py`): looked up once, kept in `guitar_tuning.json`; two websites must state it, and no fewer than
+  say standard. All strings lowered alike: string names, chords and frets are the fingered ones. Drop D and open tunings are
+  only named (flats as "Eb": the screen's font has no flat sign). The record's cents are written beside it. EASY and bass versions stay in standard tuning and show only the cents.
+- **Tried, not used:** the chord listens on a copy brought in tune. Red House's roots went 63% -> 64% and false B minors came in.
+
+## 2026-12-29 -- "show the accurate chords of course", "make sure this mistake doesnt happen again" (Red House)
+
+- **Cause of the wrong chords:** the record is 45 cents flat, halfway between Bb and B. Some websites print it in Bb, others in B,
+  and every chart (and listen) voted under its own names, so 14 chords came out of a three-chord song. `chord_fit.one_key` names
+  them all in the key most websites print before the vote. It acts only when the record is `OFF_PITCH`.
+- **Twelve-bar blues** (`blues_form.py`): when the listens fit the form for two choruses or more (85% of what was heard), each bar gets
+  its own chord and one name per root. None of the 30 test songs, nor King of Pain, is taken for one. Red House: B7, E7, F#7 only.
+- **`CONFIDENCE_FLOOR` 0.6 -> 0.7:** Red House came through at 0.64. A song under it stops before its pictures are bought. Two of
+  the 30 test songs that were right would now wait for the owner's ear (Iron Man, Paint It Black).
+- **Thumbnails:** the song's own guitar tab scrolls along the bottom (EASY: with its capo frets), like the bass one; charts only of
+  chords that sound for 2% of the song, ten at most. A remade song's thumbnail is redrawn on the same picture, at no cost.
+- **Descriptions** (owner): "Lead guitar with tabs", "BASS with tabs", "Easy chords with tabs"; the first and last only when that
+  video was made with the tab on it (`shows_guitar_tab`).
+- A capo version's own run drops the settings, so its thumbnail step skipped itself and kept the old chords: it now gets them.
+- **Tuning label** (owner: "if most published tabs say tune down 1/2 step, why in the world would you label it like that"): "Tune down
+  ½ step" on every version that plays those frets (main, EASY, bass, whose strings are named Eb Ab Db Gb), never cents. A record off
+  pitch (measured twice: Red House lies halfway between Bb and B) is explained in the description only, never on screen. The bass description and thumbnail name the same strings.
+- **GUITAR TABS badge** (owner): the main thumbnail says it in green when it shows the tab, like BASS TABS.
+- **String letters** beside the tab: 24 px and brighter (they were 13 px, too small to read on a phone or across a room).
+
+## 2026-12-29 -- Who'll Stop the Rain (trial song 3): bass an octave too low, the picked riff missing
+
+- **Bass** (`LOW_STRING_DB`): a third of the notes came out at C1/D1, so the tab drew a fifth low string. The pitch itself was 20 dB
+  under its overtones: an octave too low. When even the clearest quarter of a song's notes under the E string are weaker than -18 dB,
+  they all go up an octave. 12 songs: Who'll Stop the Rain, Bad Moon Rising and Fortunate Son (-20..-24) become four-string basses;
+  Lithium, Beat It, Sad But True, Come As You Are, Black Hole Sun and Say It Ain't So (-5..-16), really tuned down, stay.
+- **Guitar** (`guitar_picked.json`, [[start, end], ...]): the picked intro lies over a strummed guitar, in both channels alike, and
+  measures the same as the strummed verses (sameness, notes per strike, moving top notes), so no threshold can tell them apart.
+  Published guides say which sections are picked; the file names them and the clear notes heard there are shown instead of strums.
+  Written by hand for now: a song without the file is shown as heard.
+
+## 2026-12-29 -- "1 published tab isnt enough and you know that": several published tabs, the record as judge
+
+- Song 3 went to the owner with its riff unchecked; the check, done afterwards, found 9% of the published lead and 32% of the bass on
+  screen. Finding notes without help is the weak step; looking for a named note at its time is not.
+- The first repair used ONE tab. Wrong again: that tab (Songsterr's most used) has the intro riff backwards in every other bar -- G, B
+  where three other versions and the record have B, G -- and a G-E bass where others and the record have G-D.
+- `published_tab.py`: `published_tab.json` holds every version found (four full bands and three bass tabs for this song). Each bass
+  track is laid on the song's bars by a dynamic alignment against the record (lead-ins, extra bars, a live version). Guitar: the
+  versions with a lead part in a bar vote per strike; a tie goes as the riff went, then to the record; a part only one version has needs
+  notes the strumming can't make. Bass: a note half of them have, the pitch most have.
+- Then the record: a note start for the guitar (published 0.6, a step away 0.18); for the bass the three strongest low pitches, corrected
+  only for a figure that comes three times. Result: 94% of the agreed guitar and 86% of the agreed bass notes are on the record, and 3
+  bass notes are changed (with one tab: 37).
+- Fewer than `FEWEST_TABS` (3) versions of a part: it is not settled this way. Checked parts are kept until the audio changes.
+- A checked chord keeps all six strings (heard ones: the four strongest).
+
+## 2026-12-29 -- "ok with lead... we do have rythem too right?"
+
+- The main video's description line names both: "Lead and rhythm guitar with tabs" (it said only lead). First two videos of the new
+  screen uploaded: Who'll Stop the Rain, main and bass; the BASS playlist is created with the first bass video.
+- The bass description came back naming the album "Cosswamp Evil Clearwater Revival Country" (caught while the video was private). The prompt
+  now forbids albums, years, songwriters, charts and awards.
+
+## 2026-12-29 -- the published versions vote on the strumming ("Add the check")
+
+- Until now the strum row was only heard (`strum_pattern.py`), never compared. Four full versions of Who'll Stop the Rain agreed with it on
+  six of the eight eighths; "and" of 1 and beat 3 are in about two thirds of them.
+- `agreed_strums`: each version's rhythm guitar (its track with the most chords) votes per sixteenth: more than half = a strum; two or more but
+  no more than half = only if the record has it. `checked_strums` puts them in place of the heard ones, at the heard moment where there is one.
+- `GuitarPart.rests`: where no version strums. The section's majority pattern is not drawn there (a break inside a steady verse).
+- The part as heard is kept in the file (`heard`), so checking a song twice starts from the record again.
+- Up or down is still by rule (down on the count): no version read marked it.
+
+## 2026-12-31 -- Just What I Needed: short bars and chord hits from the published versions
+
+- Its three 2/4 bars (bars 55, 89, 99) were found at 49, 87 and 96, so the fills and chord names between were half a bar off. All four
+  versions agree on them: `move_short_bars` (published_tab.json's `short` per tab), kept only when the bass lines then fit the record better.
+  Chord names are NOT re-read by it: compare them with the versions' roots after a move.
+- The chorus's E hits were blank: the vote took the lead guitar's track only. `agreed_guitar` now adds the other guitar's hits in a bar with
+  no more than STRUMMING of them; strumming on under a solo is still left out.
+- Two-note power chords count as strums.
+
+## 2026-12-31 -- "there should be a cleanup after every song" (the disk was full)
+
+- The root drive had 2.9 GB left of 362; `work/` held 150 GB, half of it Demucs stems (about 100 MB a song, often two sets).
+  72 GB of them were deleted by hand, all of songs whose recording is still in the folder.
+- `stems.py`: after a song's video, its EASY and bass versions included, run_pipeline removes the stems (`clean_up_after_song`), and
+  temporary files of stopped renders older than a day. They stay when the run fails, is held or stops early, and when the
+  recording is not in the folder: 26 sets of old songs are the only copy left. The `.previous.mp4` files stay.
+- Why every reader now asks `stem_for`: the melody finder gave up without the stem, so Render Anyway would have made a video with
+  no tab, and the guitar tuning SAVED a record without its stem as exactly in tune, for good. Both make the stems again now; a
+  measurement that failed is not saved.
+- The melody tab's fingerprint had the stem's time in it: made again, it would have thrown away a good tab. Its size is enough.
+- Batch began a song without stems at identify, which writes a new song_info.json (corrected artist, genres, gear): a finished
+  song starts at fetch_lyrics.
+- A version made on its own (Rebuild EASY, bass video) removes only stems it had made again itself (`only_borrowed`).
+
+## Checked solos reach the screen; half beats in a quiet opening (2027-01-01)
+
+- Found on Don't Stop Believin': the solo checked note by note was not the one shown. The solo heard unaided (melody_tab.json's
+  lead) always stood over the guitar row. `band_parts.without_ears_solo` drops it once guitar_part.json has `checked_with`; the
+  thumbnail asks it too. Just What I Needed had four such stretches, its solo among them.
+- `place_picked` left out every note above fret 15 without a word: 11 of that solo's 22. A checked note (strength 1) may now go to
+  `LAST_FRET` (24); one only heard still stops at 15 (mostly overtones). Check what `lay_out_guitar` returns, not the saved part.
+- `bars.without_half_beats`: a quiet opening was counted at twice the pace, so no bars were found. Every other beat is kept in such a
+  stretch. It can keep the wrong half; here that was corrected by hand from the published bass.
+
+## Published fingerings and bends on the guitar row (2027-01-01)
+
+- Livin' on a Prayer's checked notes had the right pitches at other places: power chords as open strings, a bent 14 as a plain 12.
+  `Note.place` = (string, fret, semitones bent), an optional fifth item of a note in guitar_part.json; `place_picked` uses it when a
+  whole strike has one that the capo leaves playable, and `lay_out_guitar` writes a bend as its fret and the curve up from it.
+- When testing tabs by hand, `read_bars(..., bar)` counts from the first FULL bar: a song that opens on a partial bar put every note one
+  bar late and its solo at chance level (7%); lined up, 93%.
+
+## One song a day (2027-01-01)
+
+- Owner: one song a day = its guitar, bass and (hard key) EASY videos. `youtube_max_uploads_per_day` now counts SONGS: a version whose song was
+  uploaded today is neither counted nor deferred; an older song's version still uses a day's upload.
+- `version_slot` puts a version on its song's own publish day (`publish_moment`) at 12:00 / 15:00, else the next free one; those times never use
+  up another song's day (`_without_versions`). The tick sends songs first, then versions whose song is up.
+- `watch_first.json` is written by every render from the app of a song not on YouTube; songs made before have none and keep the old rule.
+- The EASY version is one video for either player (owner): "only the capo and chords shapes would change". Rhythm plays capo shapes; the lead tab keeps
+  the main video's frets (`lay_out_guitar(lead_capo=)`, row label "Lead: no capo"), also on the thumbnail. No neck row on a capo screen: it can't be both.
+- The Tempo label follows the song's own beats (`bars.true_tempo`).
+
+## Reading printed tabs (2027-01-01)
+
+- The owner prints Ultimate Guitar's official tabs to PDF, one instrument each, into `~/PlayAlongVideoProductionTabs/<Title - Artist>/`. A PDF is
+  one picture per row of bars, always 1313 px wide in the same type, so `tab_pdf.py` matches shapes (`tab_glyphs.json`, `tab_glyphs_big.json` for the
+  number over a long rest) instead of asking an AI. A bar whose lengths do not add up to 16 sixteenths is `sure=False` (a 3/4 bar too).
+- Checked on 21 parts of six songs: each song's parts agree on their number of bars, and Livin' on a Prayer equals the reading by eye (121 bars,
+  every bend) except where that reading had left notes out. Piano parts and the chords page have no tab lines: TabPdfError.
+- Needs `pdfimages` (poppler-utils). Ultimate Guitar forbids programs on its site: the program only reads files he saved himself.
+
+## A song's guitar and bass from its tabs, without help (2027-01-01)
+
+- `settle_from_tabs` runs after the chords and key, before images. The bass tab is laid on the song's bars (`lay_on_bars`): on both songs done by hand it
+  found every bar where the hand had put it. All parts of one print share their bars, so the guitars follow. Livin' on a Prayer came out 98% the same.
+- The guitar row: the lead where it plays, else the rhythm guitar (`GuitarPart.rhythm` marks where; an EASY version strums those chords in capo shapes).
+- Text tabs rarely give time, so they are compared by order: four changes of lowest note in a row (`text_tabs.agreement`). The right song scored 0.43-0.99,
+  other songs 0-0.04 (once 0.41: the same power-chord figure). Eye of the Tiger: 21 versions on guitartabs.cc, bigbasstabs.com, guitartabsexplorer.com.
+- Held when: no folder, no bass or guitar print, no fit, under 70%/60% of the guitar's/bass's notes on the record, or under 85% with no other version.
+- Found by comparing every drawn note of Eye of the Tiger with the prints (first render, all fixed the same day): 16 quick bass notes taken for slides and
+  44 on another string (now `BassNote.place`, and a fully placed line is not re-judged by the chords); a lone held lead note silenced the rhythm guitar for
+  a bar; the bass video's Tempo label kept the beat tracker's 107 (109 from the bars); the last chorus was heard as Fm where the same notes elsewhere are
+  Cm and Eb (`same_notes_same_chord`; the guitar must contradict the chord, a passing bass note does not).
+- A song whose parts were settled by hand ("checked_with", no song_tabs.json) is left alone. What it can't do: arrange a piano riff for guitar.

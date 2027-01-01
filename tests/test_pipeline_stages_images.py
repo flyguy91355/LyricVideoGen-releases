@@ -19,6 +19,13 @@ from lyricvideo.settings import Settings
 from tests.test_pipeline import _patch_common
 
 
+@pytest.fixture(autouse=True)
+def _tabs_fit(monkeypatch):
+    """These songs have their printed tabs (song_tabs.py)."""
+    monkeypatch.setattr("lyricvideo.pipeline.settle_from_tabs", lambda *a, **k: "")
+
+
+
 def _must_not_run(*args, **kwargs):
     raise AssertionError("nothing may be paid for when every picture already exists")
 

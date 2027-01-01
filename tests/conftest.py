@@ -152,6 +152,15 @@ def _isolate_image_library(tmp_path_factory, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_real_demucs_for_missing_stems(monkeypatch):
+    """stems.stem_for makes a missing stem again: in a test's bare song folder that would start a real Demucs."""
+    def refuse(*args, **kwargs):
+        raise RuntimeError("no real Demucs in a test")
+
+    monkeypatch.setattr("lyricvideo.separate.separate_vocals", refuse)
+
+
+@pytest.fixture(autouse=True)
 def _no_real_picture_checks(monkeypatch):
     """No test ever starts Claude Code (picture_check.py runs it on the owner's Pro plan): every picture comes back good
     unless a test installs its own answer."""
@@ -175,3 +184,19 @@ def _no_real_note_finding(monkeypatch):
         raise RuntimeError("tests do not run the real melody-tab note finders")
 
     monkeypatch.setattr(melody_tab, "build_melody_tab", refuse)
+
+
+@pytest.fixture(autouse=True)
+def _no_real_chord_listening(monkeypatch):
+    """No pipeline test runs the four real listens or a paid chart lookup: the run falls back to the test's own detect_chords.
+    Tests of the accurate chords install their own answer, or call accurate_chords' parts with stand-ins."""
+    monkeypatch.setattr("lyricvideo.pipeline._accurate_chords", lambda *a, **k: None)
+
+
+from lyricvideo.pipeline import _free_gb as REAL_FREE_GB  # noqa: E402 -- after the home folder is moved, above
+
+
+@pytest.fixture(autouse=True)
+def _plenty_of_disk_space(monkeypatch):
+    """The suite never depends on how full this machine's disk is."""
+    monkeypatch.setattr("lyricvideo.pipeline._free_gb", lambda path: 100.0)

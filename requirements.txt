@@ -44,6 +44,11 @@ tensorflow==2.15.0
 scikit-learn<1.6  # crema's own pumpp dependency breaks on sklearn>=1.6's __sklearn_tags__ API
 setuptools<81     # crema uses pkg_resources internally; removed from setuptools>=81
 crema
+# The second chord detector and the beat finder (chord_listen.py), installed 2026-12-27: they added only themselves,
+# pydub and rotary-embedding-torch, and changed no other package. Pinned: chord_listen.py checks lv-chordia's model
+# files against known fingerprints. beat-this downloads its model (78 MB) on first use.
+lv-chordia==1.1.0
+beat-this==1.1.0
 pillow>=10.0
 # moviepy 1.0.3's old-style decorators silently break under decorator>=5.0 (fps
 # resolution returns None instead of the passed value) -- pinned below <5.0 even

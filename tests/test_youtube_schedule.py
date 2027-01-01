@@ -515,7 +515,7 @@ def test_schedule_upload_uses_the_easy_chord_title_and_description_for_a_capo_va
     body = client._videos.insert_kwargs["body"]
     assert body["snippet"]["title"] == "Bridge Over Troubled Water - Simon and Garfunkel - (EASY CHORDS Play Along - Capo 1)"
     assert body["snippet"]["description"] == (
-        "A great song.\n\nEASY CHORDS version -- Capo 1, play it in D shapes (original key: Eb major)."
+        "A great song.\n\nEasy chords -- Capo 1, play it in D shapes (original key: Eb major)."
     )   # the AI-authored part reads first now, the capo/shape line right after it (owner, 2026-09-29)
 
 
@@ -1357,3 +1357,49 @@ def test_schedule_upload_uses_the_rotation(tmp_path):
     schedule_upload(client, _FakeAnthropicClient(), work_dir, settings, now=_dec(26, 10).astimezone(timezone.utc))
     publish_at = datetime.fromisoformat(client._videos.insert_kwargs["body"]["status"]["publishAt"].replace("Z", "+00:00"))
     assert publish_at == _dec(28)
+
+
+# owner, 2026-12-29: "in description should say, lead guitar with tabs or BASS with tabs... easy chords with tabs"
+def test_the_description_says_tabs_only_for_a_video_that_shows_them(tmp_path):
+    import os
+
+    from lyricvideo.youtube_metadata import easy_chords_line
+    from lyricvideo.youtube_schedule import shows_guitar_tab
+
+    song, video = tmp_path / "my-song", tmp_path / "my-song" / "easychords" / "v.mp4"
+    video.parent.mkdir(parents=True)
+    video.write_bytes(b"x")
+    assert not shows_guitar_tab(video.parent, video)                     # an older video, made before there were tabs
+    (song / "guitar_part.json").write_text("{}")
+    os.utime(video, (1, 1))
+    assert not shows_guitar_tab(video.parent, video)
+    os.utime(video, None)
+    assert shows_guitar_tab(video.parent, video)
+    assert easy_chords_line(2, "A", "B major", True).startswith("Easy chords with tabs -- Capo 2, play it in A shapes")
+
+
+def test_the_songs_own_video_says_lead_guitar_with_tabs(tmp_path):
+    work_dir = _make_song_work_dir(tmp_path)
+    settings = SimpleNamespace(youtube_privacy="unlisted", youtube_category_id="26", youtube_made_for_kids=False, youtube_upload_times="15:00")
+    for guitar in (False, True):
+        if guitar:
+            import os
+            (work_dir / "guitar_part.json").write_text("{}")
+            for mp4 in work_dir.glob("*.mp4"):
+                os.utime(mp4, None)
+        client = _FakeYoutubeClient(video_id="vid123")
+        schedule_upload(client, _FakeAnthropicClient(), work_dir, settings)
+        assert ("Lead and rhythm guitar with tabs" in client._videos.insert_kwargs["body"]["snippet"]["description"]) is guitar
+
+
+def test_only_a_record_off_pitch_gets_a_tuning_note(tmp_path):
+    import json
+
+    work_dir = _make_song_work_dir(tmp_path)
+    settings = SimpleNamespace(youtube_privacy="unlisted", youtube_category_id="26", youtube_made_for_kids=False, youtube_upload_times="15:00")
+    for cents, noted in ((None, False), (-3, False), (-44, True)):
+        if cents is not None:
+            (work_dir / "guitar_tuning.json").write_text(json.dumps({"made_from": [], "cents": cents, "pages": []}))
+        client = _FakeYoutubeClient(video_id="vid123")
+        schedule_upload(client, _FakeAnthropicClient(), work_dir, settings)
+        assert ("ease every string down" in client._videos.insert_kwargs["body"]["snippet"]["description"]) is noted

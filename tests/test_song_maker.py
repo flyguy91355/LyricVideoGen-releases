@@ -324,3 +324,32 @@ def test_lines_before_the_first_tag_are_a_section_of_their_own():
     from lyricvideo.song_maker import section_line_ranges
 
     assert section_line_ranges("one\ntwo\n[Chorus]\nthree\n") == [(0, 2), (2, 3)]
+
+
+# owner, 2026-12-28: "the theme of the songs are alot alike", "the code needs to change that theme on every song"
+def test_every_scheduled_song_gets_another_subject(tmp_path):
+    import random
+    path, rng = tmp_path / "themes.json", random.Random(1)
+    got = [song_maker.next_theme(rng, path) for _ in range(200)]
+    keep = len(song_maker.THEMES) - 8
+    for i in range(len(got)):
+        assert got[i] not in got[max(0, i - keep):i]                 # not again until most of the others have been used
+    assert len(set(got)) == len(song_maker.THEMES) >= 40
+    path.write_text("not json")
+    assert song_maker.next_theme(rng, path) in song_maker.THEMES     # a damaged list never stops a song
+
+
+def test_the_idea_is_asked_for_on_that_subject_and_told_that_way():
+    claude = FakeClaude({"about": "A card sharp bets her last ring."})
+    about = song_maker.write_about(claude, "Female", "Blues rock", ["a man fixes a truck"], theme="a con artist", telling="a boast")
+    prompt = claude.prompts[-1]
+    assert about == "A card sharp bets her last ring."
+    assert "a con artist" in prompt and "a boast" in prompt and "a man fixes a truck" in prompt and "everyday and relatable" not in prompt
+
+
+def test_a_scheduled_song_draws_its_subject(monkeypatch):
+    import random
+    seen = {}
+    monkeypatch.setattr(song_maker, "write_about", lambda *a, **k: seen.update(k) or "x")
+    song_maker.plan_scheduled_song(None, ROSTER, rng=random.Random(2))
+    assert seen["theme"] in song_maker.THEMES and seen["telling"] in song_maker.TELLINGS

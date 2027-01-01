@@ -10,7 +10,7 @@ import re
 import shutil
 import sys
 import threading
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
 from typing import Callable
@@ -24,13 +24,19 @@ from dotenv import load_dotenv
 from .align import align_words, align_words_anchored, prepare_alignment, vocal_loudness
 from .anchors import HeardWord, combine_anchors, drop_words_in_silence, line_anchors
 from .assemble import assemble_video
+from .band_parts import bass_part_for_render, guitar_part_for_render, without_ears_solo
+from .bass_part import bass_line
+from .bass_video import bass_version_problem, build_bass_video, update_bass_video_after_render
 from .combine import combine_alignment
-from .ai_generated import AI_SONG_FILE, WATCH_FIRST_REASON, created_song, is_ai_generated
+from .ai_generated import AI_SONG_FILE, WATCH_FIRST_REASON, ai_song_kind, created_song, is_ai_generated
+from .chord_doubt import CHORD_HOLD_PREFIX, chord_doubt, clear_chord_doubt, set_chord_doubt
 from .chord_gaps import fill_gaps_from_audio
 from .line_onsets import snap_to_vocals
 from .detect_chords import detect_chords
 from .key_decision import apply_saved_owner_key, key_needs_attention, load_decision, load_owner_key, settle_song_key
 from .fetch_lyrics import fetch_lyric_lines_verified
+from .guitar_part import without_bass_line
+from .guitar_tuning import tuning_for_render
 from .identify import extract_metadata
 from .imagery import get_or_generate_image, is_fallback_image, substitute_fallback_images, summarize_song_gist
 from .layout import instrumental_image_captions
@@ -43,19 +49,28 @@ from .lyric_audio_match import (
 from .lyric_reconcile import SUGGESTION_FILENAME, reconcile_lyrics
 from .owner_lyrics import owner_lyrics_lines
 from .chord_theory import (  # noqa: F401 -- ordered_unique_chords re-exported: every existing `pipeline.ordered_unique_chords` caller keeps working unchanged
-    capo_and_shape_key, capo_track_matches, is_easy_key, load_easy_chord_capo_marker, ordered_unique_chords, save_easy_chord_capo_marker, transpose_chord_track,
+    capo_and_shape_key, capo_track_matches, is_easy_key, load_easy_chord_capo_marker, ordered_unique_chords, save_easy_chord_capo_marker, simplify_chord_track,
+    transpose_chord_track,
 )
 from .cleared_log import record_cleared, record_removed
 from .redo_log import note_redo_finished, note_redo_started
 from .melody_tab import melody_tab_for_render
-from .models import ChordTrack, LyricLine, Song, Word, display_slug, line_hash, load_song, save_song
+from .bars import true_tempo
+from .song_tabs import TABS_HOLD_PREFIX, settle_from_tabs
+from .time_signature import SongTime, song_time_for_render
+from .models import (
+    BASS_DIR, EASY_DIR, VERSION_DIRS, ChordTrack, LyricLine, Song, Word, atomic_write_text, display_slug, is_song_version, line_hash, load_song,
+    original_song_dir, save_song,
+)
 from .separate import separate_vocals, stems_look_complete
-from .precision import blend, choose_alignment, match_words
+from .stems import clean_up_after_song, has_stems, stem_for
+from .precision import blend, choose_alignment, match_words, place_misplaced_lines_as_heard
 from .sync import decide_alignment, sync_agreement
 from .settings import Settings
 from .owner_verified import FILENAME as OWNER_VERIFIED_FILE, verification
 from .timing_gate import (
-    check_saved_song, check_sync, file_signature, heard_text_near_line, is_gate_concern, percent_display, settle_alignment,
+    check_saved_song, check_sync, file_signature, heard_text_near_line, is_gate_concern, percent_display, pick_by_sync,
+    settle_alignment,
     timing_verdict,
 )
 from .owner_whisper import add_corrections, corrected_heard_words
@@ -84,6 +99,22 @@ anthropic = _LazyModule("anthropic")
 STAGES = ["identify", "separate", "fetch_lyrics", "align", "detect_chords", "images", "render"]
 
 log = logging.getLogger("playalongvideoproduction")
+
+MIN_FREE_GB = 5     # a song's stems, pictures and video need about this much; a full disk once lost a run half-way
+
+
+def _free_gb(path: Path) -> float:
+    path = Path(path).absolute()
+    while not path.exists() and path != path.parent:
+        path = path.parent
+    return shutil.disk_usage(path).free / 1e9
+
+
+def check_disk_space(path: Path) -> None:
+    free = _free_gb(path)
+    if free < MIN_FREE_GB:
+        raise RuntimeError(f"Only {free:.1f} GB of disk space is free; making a song needs {MIN_FREE_GB} GB. Free some space "
+                           "and try again.")
 
 
 def slugify(title: str) -> str:
@@ -139,7 +170,7 @@ def _candidate_song_dirs(work_root: Path) -> list[tuple[str, Path]]:
     subdirectories, plus that subdirectory's own `easychords/` nested folder if it has one -- an EASY
     CHORD (capo) variant (owner, 2026-09-23: "i dont need twice the folder") lives nested inside its
     original song's own folder rather than as a separate top-level sibling, but is still tracked/listed as
-    its own distinct song everywhere else. Returns (slug, path) pairs sorted by slug; a slug already works
+    its own distinct song everywhere else; so is its bass player's version (`bassvideo/`). Returns (slug, path) pairs sorted by slug; a slug already works
     unchanged everywhere one is turned back into a path via `PROJECT_ROOT / "work" / slug`, since pathlib
     splits a "/"-containing string into path segments on every platform. Deliberately NOT used by
     list_redoable_songs() -- a capo variant is rebuilt via build_capo_variant(), never "Redo"-d (that would
@@ -149,9 +180,7 @@ def _candidate_song_dirs(work_root: Path) -> list[tuple[str, Path]]:
         if not entry.is_dir() or is_banned(entry):       # a banned song (and its EASY version) is left out of every list
             continue
         pairs.append((entry.name, entry))
-        nested = entry / "easychords"
-        if nested.is_dir():
-            pairs.append((f"{entry.name}/easychords", nested))
+        pairs += [(f"{entry.name}/{name}", entry / name) for name in VERSION_DIRS if (entry / name).is_dir()]
     return sorted(pairs, key=lambda pair: pair[0])
 
 
@@ -270,7 +299,6 @@ def list_uploadable_songs(work_root: Path) -> list[str]:
 # (no video) or whose song was redone since (old lyrics, timing, chords or key). These helpers answer both questions
 # read-only and cheaply (cached per version of the files involved) -- the lists run them for every song.
 
-EASY_DIR = "easychords"
 EASY_STALE_PREFIX = "EASY CHORD version out of date:"
 _AUDIO_SUFFIXES = {".mp3", ".wav", ".m4a", ".flac", ".ogg", ".opus", ".aac"}
 _EASY_CACHE: dict[str, tuple[tuple, object]] = {}
@@ -401,7 +429,7 @@ def _easy_variant_problem_now(variant_dir: Path) -> str:
     if timing_fingerprint(easy) != timing_fingerprint(song):
         return ("its lyrics or their timing are no longer the song's own (the song was redone since) -- make the EASY "
                 "CHORD version again before uploading it.")
-    if not capo_track_matches(song.chord_track, easy.chord_track, capo_fret):
+    if not capo_track_matches(simplify_chord_track(song.chord_track), easy.chord_track, capo_fret):
         return (f"its chords are no longer the song's own chords shifted by capo {capo_fret} (the song was redone since) "
                 "-- make the EASY CHORD version again before uploading it.")
     decision = load_decision(song_dir)
@@ -413,6 +441,21 @@ def _easy_variant_problem_now(variant_dir: Path) -> str:
             return (f"it was made with capo {capo_fret} ({marker.get('shape_key')} shapes) but the song's key {decision.key} "
                     f"needs capo {wanted[0]} ({wanted[1]} shapes) -- make the EASY CHORD version again.")
     return ""
+
+
+def version_problem(folder: Path) -> str:
+    """Why a song's EASY CHORD or bass version no longer matches its song ("" when it does, and for a song's own folder)."""
+    return easy_variant_problem(folder) or bass_version_problem(folder)
+
+
+def _stale_reason(folder: Path) -> str:
+    """The Flagged list's wording of version_problem, "" when there is none."""
+    problem = version_problem(folder)
+    if not problem:
+        return ""
+    if Path(folder).name == BASS_DIR:
+        return f"Bass video out of date: {problem} Use Rebuild bass video."
+    return f"{EASY_STALE_PREFIX} {problem} Use Rebuild EASY version."
 
 
 @dataclass(frozen=True)
@@ -436,7 +479,7 @@ def easy_chord_backfill_listing(work_root: Path) -> EasyChordBackfill:
     labels: dict[str, str] = {}
     waiting = 0
     for name in list_uploadable_songs(root):
-        if Path(name).name == EASY_DIR:
+        if is_song_version(Path(name)):
             continue
         song_dir = root / name
         if easy_chord_build_problem(song_dir):
@@ -466,10 +509,12 @@ def _passes_for_upload(song_dir: Path) -> bool:
     facts = _song_facts(song_dir)
     if facts is None:
         return False
+    if chord_doubt(song_dir):
+        return False                                # the owner listens to its chords first
     if facts.verified:
         return True                                 # "if i decide its a good video its a good video"
-    if created_song(song_dir):
-        return False                                # a new AI song waits for the owner to watch it
+    if _watch_first(song_dir):
+        return False                                # a new video waits for the owner to watch it
     if facts.concern and not is_gate_concern(facts.concern):
         return False
     report = check_saved_song(song_dir)
@@ -504,14 +549,17 @@ def review_concern(song_dir: Path) -> str:
     held = _held_reason(song_dir) if held_before_video(song_dir) else ""
     if held.startswith((BAD_PICTURES_PREFIX, PICTURES_NOT_CHECKED_PREFIX)):
         return held                 # stopped for its pictures: that is what to fix, even in a song the owner verified
-    stale = easy_variant_problem(Path(song_dir))     # "" for anything but an out-of-date EASY CHORD version
+    stale = _stale_reason(Path(song_dir))            # "" for anything but an out-of-date EASY CHORD or bass version
     if stale:
-        return f"{EASY_STALE_PREFIX} {stale} Use Rebuild EASY version."
+        return stale
+    doubt = chord_doubt(song_dir)
+    if doubt:                   # whatever was approved before: these are other chords
+        return " ".join(filter(None, [facts.concern or ("" if facts.verified else _timing_concern_now(Path(song_dir), facts)), doubt]))
     if (facts.concern and not is_gate_concern(facts.concern)) or facts.verified:
         return facts.concern
     now = _timing_concern_now(Path(song_dir), facts)
-    if not now and created_song(song_dir) and not held_before_video(song_dir):
-        return WATCH_FIRST_REASON
+    if not now and _watch_first(song_dir) and not held_before_video(song_dir):
+        return WATCH_FIRST_REASON if created_song(song_dir) else WATCH_NEW_VIDEO_REASON
     if now or not held_before_video(song_dir):
         return now
     if facts.concern:
@@ -559,20 +607,44 @@ def _held_for_review(song_dir: Path) -> bool:
     facts = _song_facts(song_dir)
     if facts is None:
         return True
-    if easy_variant_problem(song_dir):
-        return True                                 # an EASY CHORD version its song has outgrown: Rebuild EASY version
+    if version_problem(song_dir):
+        return True                                 # an EASY CHORD or bass version its song has outgrown: rebuild it
+    if chord_doubt(song_dir):
+        return True                                 # the app is unsure of its chords: the owner listens first
     if facts.verified:
         return False                                # the owner watched this version and approved it
-    if created_song(song_dir):
-        return True                                 # a new AI song: the owner watches it first (Mark Verified / Upload Anyway)
+    if _watch_first(song_dir):
+        return True                                 # a new video: the owner watches it first (Mark Verified / Upload Anyway)
     if facts.concern and not is_gate_concern(facts.concern):
         return True
     return bool(_timing_concern_now(song_dir, facts))   # the timing hold follows the bar (holds, or releases)
 
 
+WATCH_FIRST_FILE = "watch_first.json"        # <song>/: a video made since 2027-01-01; the owner watches every one before it goes out
+WATCH_NEW_VIDEO_REASON = "New video: watch it, then Mark Verified. That also approves its bass and EASY versions."
+
+
+def _watch_first(song_dir: Path) -> bool:
+    """A song Create a Song made, or any song whose video is new (owner, 2027-01-01): nothing goes out until the owner approves it.
+    A version follows its song. Asked only once `verified` was found False."""
+    return created_song(song_dir) or (original_song_dir(song_dir) / WATCH_FIRST_FILE).exists()
+
+
+def approve_versions(song_dir: Path) -> None:
+    """The owner's approval of the song covers the bass and EASY videos it already has."""
+    song = load_song(Path(song_dir) / "lyrics_timed.json")
+    for name in VERSION_DIRS:
+        version = Path(song_dir) / name
+        if (version / "lyrics_timed.json").exists():
+            _carry_owner_verification(Path(song_dir), song, version, load_song(version / "lyrics_timed.json"))
+
+
 def waits_to_be_watched(song_dir: Path) -> bool:
-    """A song Create a Song made that the owner has not approved yet: never uploaded on its own."""
-    if not created_song(song_dir):
+    """A song with a new video, one Create a Song made, or one whose chords are in doubt, that the owner has not approved yet: never
+    uploaded on its own."""
+    if chord_doubt(song_dir):
+        return True
+    if not _watch_first(song_dir):
         return False
     facts = _song_facts(Path(song_dir))
     return facts is None or not facts.verified
@@ -584,8 +656,8 @@ def easy_version_waits_on_key(song_dir: Path) -> bool:
     SONG releases it. Issue #7 review: an uploaded song is never flagged for its own key, so it had no Set Key row and its
     EASY version could never upload; list_flagged_songs now lists the song for it."""
     song_dir = Path(song_dir)
-    variant = song_dir / "easychords"
-    return (song_dir / STATE_FILENAME).exists() and variant.is_dir() and key_needs_attention(variant)
+    return (song_dir / STATE_FILENAME).exists() and any(
+        (song_dir / name).is_dir() and key_needs_attention(song_dir / name) for name in VERSION_DIRS)
 
 
 def list_flagged_songs(work_root: Path, include_uploaded: bool = False) -> list[str]:
@@ -612,14 +684,16 @@ def list_flagged_songs(work_root: Path, include_uploaded: bool = False) -> list[
             return True                               # no video yet: Edit Lyrics / Redo / Render Anyway (whatever the mark is now)
         if _video_of(entry, facts) is None:
             return False
-        if not uploaded and easy_variant_problem(entry):
-            return True                               # an out-of-date EASY CHORD version: Rebuild EASY version
+        if not uploaded and version_problem(entry):
+            return True                               # an out-of-date EASY CHORD or bass version: rebuild it
         if key_needs_attention(entry):
             return True                               # a video whose key is unchecked or waiting for the owner: Set Key
+        if chord_doubt(entry):
+            return True                               # the app is unsure of its chords: the owner listens first
         if facts.verified:
             return False                              # approved by the owner: not up for review any more
-        if created_song(entry):
-            return True                               # a new AI song: watch it first
+        if _watch_first(entry):                       # a new video: watch it first (its versions follow: no rows of their own)
+            return created_song(entry) or not is_song_version(entry)
         if facts.concern and not is_gate_concern(facts.concern):
             return True
         return bool(_timing_concern_now(entry, facts))
@@ -648,15 +722,14 @@ def whisper_text_for(work_dir: Path, model=None) -> str:
     already has one (every song set aside for review does, since the checks that set it aside needed one --
     this is the instant, common case), else transcribes the vocal stem fresh via transcribe_vocals() (which
     caches its own result, so a second click is instant too). `model` is injectable for tests, same as
-    transcribe_vocals() itself. Raises FileNotFoundError (via transcribe_vocals) if the song has no separated
-    vocal stem to transcribe."""
+    transcribe_vocals() itself. A vocal stem removed after the song's video is made again for it; raises FileNotFoundError
+    if the audio is gone too."""
     work_dir = Path(work_dir)
     cached = load_transcript_text(work_dir)
     if cached is not None:
         return cached
     audio_path, _title = load_redo_inputs(work_dir)
-    vocals_path = work_dir / "htdemucs" / Path(audio_path).stem / "vocals.wav"
-    return transcribe_vocals(vocals_path, work_dir, model=model)
+    return transcribe_vocals(stem_for(work_dir, audio_path, "vocals.wav"), work_dir, model=model)
 
 
 def whisper_lines_for(work_dir: Path, model=None) -> list[str]:
@@ -831,6 +904,7 @@ def _align_lyrics(vocals_path, work_dir, parsed_lines, flat_words, audio_duratio
     # The hinted listening (when there is one) anchors the placement; the plain one grades it (transcribe._HINTED_FILE).
     sung = [HeardWord(w["word"], w["start"], w["end"]) for w in load_transcript_words(work_dir)]
     heard = [HeardWord(w["word"], w["start"], w["end"]) for w in load_hinted_words(work_dir)] or list(sung)
+    plain = list(sung)          # places lines too, beside the hinted one; `sung` itself stays whole for grading
     line_words = [[w.word for w in line.words] for line in parsed_lines]
 
     def settled(candidates, preferred, earlier_concern=""):
@@ -870,6 +944,7 @@ def _align_lyrics(vocals_path, work_dir, parsed_lines, flat_words, audio_duratio
     try:  # Whisper hallucinates words in silence; they must not anchor a line (a read failure just keeps them)
         loudness = vocal_loudness(vocals_path)
         heard = drop_words_in_silence(heard, loudness, hop=0.5)
+        plain = drop_words_in_silence(plain, loudness, hop=0.5)
     except Exception:
         pass
     line_texts = [" ".join(w.word for w in line.words) for line in parsed_lines]
@@ -891,25 +966,44 @@ def _align_lyrics(vocals_path, work_dir, parsed_lines, flat_words, audio_duratio
     anchored, _ = align_words_anchored(
         vocals_path, [[w.word for w in line.words] for line in parsed_lines], anchors, prepared=prepared,
     )
+    # Neither listening is right everywhere (King of Pain: the plain one counted the closing repeats right, the hinted one the
+    # verses), so the lines are placed from each and blend() takes every line from whichever fits what was heard.
+    others, plain_anchors = (), {}
+    if plain and plain != heard:
+        plain_anchors = combine_anchors(line_anchors(line_texts, plain), line_times, [len(line.words) for line in parsed_lines])
+        if plain_anchors and plain_anchors != anchors:
+            others = (align_words_anchored(
+                vocals_path, [[w.word for w in line.words] for line in parsed_lines], plain_anchors, prepared=prepared)[0],)
     # Per-WORD precision against what Whisper heard decides first (the owner sees half a second); the line-level check
     # below only judges a song too few of whose words were heard for that.
     line_of_word = [li for li, line in enumerate(parsed_lines) for _ in line.words]
-    evidence = match_words(
-        [w.word for line in parsed_lines for w in line.words], heard, near=[[a for a, _ in whole], [a for a, _ in anchored]],
-    )
-    choice = choose_alignment(
-        {"whole-song": whole, "anchored": anchored}, line_of_word, evidence, len(parsed_lines), loudness=loudness, hop=0.5,
-    )
+    flat_texts = [w.word for line in parsed_lines for w in line.words]
+    near = [[a for a, _ in times] for times in (whole, anchored, *others)]
+    evidence = match_words(flat_texts, heard, near=near)
+    if others:
+        evidence = {**evidence, **match_words(flat_texts, plain, near=near)}
+    placements = {"whole-song": whole, "anchored": anchored, **{"anchored on the plain listening": t for t in others}}
+    choice = choose_alignment(placements, line_of_word, evidence, len(parsed_lines), loudness=loudness, hop=0.5)
     if choice is not None:
         print(
             f"Timing check: {choice.precision.share:.0%} of {choice.precision.matched} heard words start within half a "
             f"second of where they were sung; {choice.precision.off_lines} of {choice.precision.lines} lines are clearly "
             f"off. Using the {choice.method} alignment."
         )
-        candidates = {"whole-song": whole, "anchored": anchored}
-        mixed = blend(whole, anchored, line_of_word, evidence, len(parsed_lines))
+        candidates = dict(placements)
+        mixed = blend(whole, anchored, line_of_word, evidence, len(parsed_lines), others)
         if mixed is not None and mixed not in (whole, anchored):
             candidates["blended"] = mixed
+        # a line's own marks say where its words should be, however far off every alignment put it; where the two listenings
+        # disagree about a word, the plain one is believed (the hinted one hears lyrics that are not sung there)
+        heard_at = {}
+        for marks, words in ((anchors, heard), (plain_anchors or anchors, plain)):
+            spots = [marks[li].start + (marks[li].end - marks[li].start) * j / len(line.words) if li in marks else -1e9
+                     for li, line in enumerate(parsed_lines) for j in range(len(line.words))]
+            heard_at.update(match_words(flat_texts, words, near=[spots]))
+        # only the placement that wins on its own is touched: rescuing each first let a worse one win (Lithium, 2026-12-28)
+        won, times, _ = pick_by_sync(candidates, line_words, sung, choice.method, needed, lyrics_certain=is_ai_generated(work_dir))
+        candidates = {won: place_misplaced_lines_as_heard(times, line_of_word, heard_at)}
         return settled(candidates, choice.method, choice.concern)
     decision = decide_alignment(line_starts(whole), line_starts(anchored), anchors, source_times=line_times)
     whole_report = sync_agreement(line_starts(whole), anchors)
@@ -992,6 +1086,67 @@ def _hold_for_key(work_dir: Path, final_path: Path, concern: str) -> None:
     _retire_previous_video(final_path)
     _write_held_marker(work_dir, concern)
     raise HeldBeforeVideo(concern)
+
+
+def _hold_for_chords(work_dir: Path, final_path: Path, concern: str) -> None:
+    """Stops the run when the chords are too uncertain (accurate_chords.CONFIDENCE_FLOOR): before the images, like a key hold,
+    with the chords saved, so Render Anyway makes the video from them without listening again."""
+    _retire_previous_video(final_path)
+    _write_held_marker(work_dir, concern)
+    raise HeldBeforeVideo(concern)
+
+
+def _hold_for_tabs(work_dir: Path, final_path: Path, concern: str) -> None:
+    """Stops the run when the song has no printed tabs, or they do not fit it: before the images, like a key hold."""
+    _retire_previous_video(final_path)
+    _write_held_marker(work_dir, concern)
+    raise HeldBeforeVideo(concern)
+
+
+def _tabs_concern(work_dir: Path, audio_path: Path, song: Song) -> str:
+    """Settles the song's guitar and bass from its printed tabs; why it should wait for the owner, or "". An AI song has none."""
+    if ai_song_kind(work_dir):
+        return ""
+    print("Reading the song's printed tabs...")
+    try:
+        why = settle_from_tabs(Path(work_dir), Path(audio_path).name, song.title, _song_artist(Path(work_dir) / "song_info.json"), _key_client())
+        song.chord_track = load_song(Path(work_dir) / "lyrics_timed.json").chord_track      # its changes now on the tab's strikes
+    except Exception as e:
+        log.warning("The printed tabs could not be used (%s: %s).", type(e).__name__, e)
+        why = f"its printed tabs could not be used ({type(e).__name__}: {e})"
+    return why and (f"{TABS_HOLD_PREFIX} {why}. Put the song's printed tabs (each guitar and the bass) in its folder in PlayAlongVideoProductionTabs "
+                    "and use Render Anyway, which reads them first. Without them it shows only what the app hears.")
+
+
+def _accurate_chords(*args):
+    from .accurate_chords import accurate_chord_track
+    return accurate_chord_track(*args)
+
+
+def _find_chords(work_dir: Path, audio_path: Path, stem: Path, song: Song, settings: Settings,
+                 detect_kwargs: dict) -> tuple[ChordTrack, str]:
+    """(the song's chords, why they are too uncertain for a video or ""). Four listens weighed with the published charts
+    (accurate_chords.py); when that cannot run (a download missing, too few listens), the single listen used before it."""
+    from .accurate_chords import CONFIDENCE_FLOOR
+
+    try:
+        found = _accurate_chords(work_dir, Path(audio_path), stem, song, _key_client(), settings)
+    except Exception as e:
+        log.warning("The accurate chords could not be worked out (%s: %s).", type(e).__name__, e)
+        found = None
+    if found is not None:
+        track, confidence = found
+        if confidence < CONFIDENCE_FLOOR:
+            return track, set_chord_doubt(work_dir, confidence)
+        clear_chord_doubt(work_dir)
+        return track, ""
+    log.warning("Chords: using the single listen instead; they may be less accurate. Redo the song to try again.")
+    track = detect_chords(stem, **detect_kwargs)
+    if is_ai_generated(work_dir):
+        # Our own AI songs: crema left loud distorted guitar as N.C. (owner, 2026-10-31: "shouldnt have NC when there
+        # is music playing"); chord_gaps fills it from the full mix and power chords.
+        track = fill_gaps_from_audio(track, stem, Path(audio_path), **detect_kwargs)
+    return track, ""
 
 
 def _make_song_images(work_dir: Path, images_dir: Path, song: Song, settings, fresh_images: bool,
@@ -1136,15 +1291,16 @@ def hold_for_bad_pictures_before_upload(work_dir: Path, song: Song, remaking: bo
     if not bad:
         return ""
     shown = "; ".join(f"{text!r} ({problem[:100] + '...' if len(problem) > 100 else problem})" for text, problem in bad)
-    easy = work_dir.name == EASY_DIR
+    version = is_song_version(work_dir)
+    rebuild = "Rebuild bass video." if work_dir.name == BASS_DIR else "Rebuild EASY version."
     if remaking:
         fix = ("it is being replaced and the video made again now; if this stays, that did not finish -- use "
-               + ("Rebuild EASY version." if easy else "Render Anyway."))
+               + (rebuild if version else "Render Anyway."))
     else:
-        fix = "Use Rebuild EASY version." if easy else "Use Render Anyway to replace it and make the video again."
+        fix = f"Use {rebuild}" if version else "Use Render Anyway to replace it and make the video again."
     concern = f"{BAD_PICTURES_PREFIX} {shown} -- {fix}"
     _set_aside_videos(work_dir)
-    if easy:
+    if version:
         _hold_easy_version(work_dir, concern)
     else:
         _write_held_marker(work_dir, concern)
@@ -1161,6 +1317,9 @@ def remake_video_with_new_pictures(work_dir: Path, settings: Settings | None) ->
     work_dir = Path(work_dir)
     if work_dir.name == EASY_DIR:
         build_capo_variant(work_dir.parent, settings=settings)
+        return
+    if work_dir.name == BASS_DIR:
+        build_bass_video(work_dir.parent, settings=settings)
         return
     audio_path, title = load_redo_inputs(work_dir)
     run_pipeline(audio_path, work_dir, title, start_stage="images", settings=settings)
@@ -1193,7 +1352,7 @@ def _drop_thumbnail_on_removed_pictures(work_dir: Path, removed_ids: set[str]) -
     if shown is None or not any(_pixels(bad_dir / f"{image_id}.png") == shown for image_id in removed_ids):
         return
     for path in (work_dir / THUMBNAIL_FILE, background, work_dir / THUMBNAIL_OWN_FILE,
-                 work_dir / EASY_DIR / THUMBNAIL_FILE):
+                 *(work_dir / name / THUMBNAIL_FILE for name in VERSION_DIRS)):
         path.unlink(missing_ok=True)
     print("The thumbnail was made from a picture the check threw out; a new one is made.")
 
@@ -1232,13 +1391,17 @@ def _checked_song_images(work_dir: Path, images_dir: Path, song: Song, settings,
 
 
 def _make_thumbnail_after_render(work_dir: Path, settings) -> None:
-    """The video's custom thumbnail (thumbnail.py), made once beside it (a Redo or re-render keeps the one it has) when
+    """The video's custom thumbnail (thumbnail.py), made once beside it (a Redo or re-render keeps its picture, at no cost, and
+    draws the song's chords and tab on it as they are now) when
     Settings.generate_thumbnails is on and the keys are there. Never raises: a missing thumbnail is made at upload."""
     if settings is None or not getattr(settings, "generate_thumbnails", True):
         return
     try:
-        from .thumbnail_job import ensure_thumbnail
-        path = ensure_thumbnail(
+        from .thumbnail import THUMBNAIL_FILE
+        from .thumbnail_job import ensure_thumbnail, redraw_thumbnail
+        font, chords = getattr(settings, "font_path", None) or None, getattr(settings, "thumbnail_show_chords", True)
+        again = redraw_thumbnail(work_dir, font_path=font, show_chords=chords) if (Path(work_dir) / THUMBNAIL_FILE).exists() else None
+        path = again or ensure_thumbnail(
             work_dir, anthropic.Anthropic(), os.environ.get("REPLICATE_API_TOKEN", ""),
             font_path=getattr(settings, "font_path", None) or None,
             show_chords=getattr(settings, "thumbnail_show_chords", True),
@@ -1251,7 +1414,8 @@ def _make_thumbnail_after_render(work_dir: Path, settings) -> None:
 
 
 def _key_client():
-    """A Claude client for the key's second opinion; None when there is no API key (the key then waits for the owner)."""
+    """A Claude client for the key's second opinion and the published time signature; None when there is no API key (the key
+    then waits for the owner)."""
     try:
         return anthropic.Anthropic()
     except Exception:
@@ -1525,6 +1689,12 @@ def _one_video_at_a_time(run):
     return wrapper
 
 
+def render_settings(settings: Settings) -> dict:
+    """assemble_video()'s keyword arguments from the owner's Settings."""
+    return {**settings.render_kwargs(), "fps": settings.fps, "encoder": settings.encoder, "crf": settings.crf,
+            "countdown_beats": settings.countdown_beats}
+
+
 @_one_video_at_a_time
 def run_pipeline(
     audio_path: Path,
@@ -1558,6 +1728,8 @@ def run_pipeline(
     badge and labelled shape chords with the original key)."""
     start_idx = STAGES.index(start_stage)
     end_idx = STAGES.index(end_stage)
+    if Path(work_dir).name == BASS_DIR:
+        raise ValueError("a bass video is made from its song (bass_video.build_bass_video), never run through the pipeline itself")
     easy_variant = Path(work_dir).name == "easychords"
     if easy_variant and start_idx <= STAGES.index("detect_chords"):
         raise RuntimeError(
@@ -1565,6 +1737,8 @@ def run_pipeline(
             f"through the pipeline from the '{start_stage}' stage. Run that on the song itself "
             f"({Path(work_dir).parent.name}), then rebuild its EASY version."
         )
+    check_disk_space(work_dir)
+    had_stems = has_stems(original_song_dir(work_dir))
     # None (the CLI's default, and every call before this feature existed) means
     # "use every one of Settings' own defaults" -- which are themselves exactly
     # today's hardcoded values, so this is a no-op for anyone not using the GUI's
@@ -1578,19 +1752,20 @@ def run_pipeline(
             "include_seventh_chords": settings.include_seventh_chords,
             "min_chord_seconds": settings.min_chord_seconds,
         }
-        assemble_kwargs = {
-            **settings.render_kwargs(),
-            "fps": settings.fps,
-            "encoder": settings.encoder,
-            "crf": settings.crf,
-            "countdown_beats": settings.countdown_beats,
-        }
+        assemble_kwargs = render_settings(settings)
     # The font: the caller's (the CLI's --font) first, else the owner's Settings choice (resolved at render time by
     # resolve_font, which falls back to the default font when the chosen file is gone). render_kwargs may carry it too.
     kwargs_font = assemble_kwargs.pop("font_path", None)        # always popped: it is passed to assemble_video once, below
+    chord_settings = settings if settings is not None else Settings()
     # Read before an EASY CHORD version drops its settings (below): its video gets the strip like its song's.
-    show_melody_tab = getattr(settings, "show_melody_tab", True)
+    # The play-along screen has its own boxes; the guitar's solos come from the melody finder, the strums from its part.
+    shown = settings if settings is not None else Settings()
+    play = shown.show_play_screen
+    want_melody = shown.show_guitar_tab or shown.show_melody_row if play else shown.show_melody_tab
+    want_guitar, want_bass = play and (shown.show_guitar_tab or shown.show_strum_pattern), play and shown.show_bass_tab
+    lookups_allowed = settings is not None
     chosen_font = font_path or kwargs_font or getattr(settings, "font_path", None)
+    thumbnail_settings = settings
     if easy_variant:
         # Its render settings are unpacked above; nothing else from Settings applies to an EASY CHORD version -- its
         # pictures are its song's (no image-library lookup) and it never gets an EASY version of itself.
@@ -1710,8 +1885,8 @@ def run_pipeline(
         # it here) -- those stages would crash on the missing file. Demucs
         # is deterministic and costs no API spend, so just run it again --
         # the same self-heal the identify bootstrap above applies to a
-        # missing song_info.json. A resume at images/render never reads the
-        # stems, so it's left alone. Stems that exist but are TRUNCATED (real:
+        # missing song_info.json. A resume at images/render makes them again
+        # only if a row of the video has to be listened for (stems.stem_for). Stems that exist but are TRUNCATED (real:
         # 'Ironic', 43 s of a 230 s song) get the same treatment.
         report("separate")
         if vocals_path.exists():
@@ -1881,11 +2056,9 @@ def run_pipeline(
         detect_now = True
     if detect_now:
         report("detect_chords")
-        song.chord_track = detect_chords(instrumental_stem_path, **detect_kwargs)
-        if is_ai_generated(work_dir):
-            # Our own AI songs: crema left loud distorted guitar as N.C. (owner, 2026-10-31: "shouldnt have NC when there
-            # is music playing"); chord_gaps fills it from the full mix and power chords.
-            song.chord_track = fill_gaps_from_audio(song.chord_track, instrumental_stem_path, audio_copy_path, **detect_kwargs)
+        song.chord_track, chord_concern = _find_chords(
+            work_dir, audio_path, instrumental_stem_path, song, chord_settings, detect_kwargs,
+        )
         # The key comes from the chords AND a second opinion that must agree, else the owner's own answer (key_decision.py);
         # a song whose key is in doubt stops here, before the images are bought and the video is made.
         key_decision, song.chord_track = settle_song_key(
@@ -1893,7 +2066,10 @@ def run_pipeline(
         )
         save_song(song, timed_path)
         if not key_decision.confirmed:
-            _hold_for_key(work_dir, final_path, key_decision.concern())
+            # Both reasons at once; the chord doubt also stays on file (chord_doubt.py) after the key is settled.
+            _hold_for_key(work_dir, final_path, " ".join(filter(None, [key_decision.concern(), chord_concern])))
+        if chord_concern:
+            _hold_for_chords(work_dir, final_path, chord_concern)
     elif start_idx > chords_idx and end_idx >= start_idx and not easy_variant:
         # Resumed past the chords (Set Key -> make the video, or a render-only run): the owner's key, if any, goes onto the
         # saved chords; a song still waiting for its key stays held. A song with no key decision on file (made before the
@@ -1914,6 +2090,14 @@ def run_pipeline(
         if saved is not None and not saved.confirmed:
             _hold_for_key(work_dir, final_path, saved.concern())
 
+    if want_guitar and lookups_allowed and not easy_variant and start_idx <= STAGES.index("render") and end_idx >= STAGES.index("images"):
+        # The guitar and bass from the owner's printed tabs (song_tabs.py, 2027-01-01), before any picture is bought. Only a run that
+        # found the chords itself waits for them: Render Anyway goes on with what there is.
+        concern = _tabs_concern(work_dir, audio_path, song)
+        if concern and detect_now and settings.hold_without_tabs:
+            _hold_for_tabs(work_dir, final_path, concern)
+        elif concern:
+            print(concern)
     if start_idx <= STAGES.index("images") <= end_idx:
         report("images")
         _checked_song_images(work_dir, images_dir, song, settings, fresh_images, final_path)
@@ -1933,28 +2117,56 @@ def run_pipeline(
             _carry_respelled_chord_pictures(images_dir, song)
         # The melody tab strip (owner, 2026-12-13): the song's checked notes, found once and kept in its folder; None
         # (with a warning) when they can't be had -- the video is made either way.
-        melody_tab = None
-        if show_melody_tab:
-            print("Finding the melody notes for the tab strip...")
+        melody_tab = guitar_part = bass_part = None
+        if want_melody:
+            print("Finding the melody and solo notes...")
             melody_tab = melody_tab_for_render(work_dir, song.lines, Path(audio_path).name)
+        if want_guitar:
+            print("Listening to the guitar...")
+            guitar_part = guitar_part_for_render(work_dir, Path(audio_path).name)
+            played_bass = bass_part_for_render(work_dir, Path(audio_path).name) if guitar_part is not None else None
+            if played_bass is not None:
+                guitar_part = without_bass_line(guitar_part, bass_line(played_bass, song.chord_track, capo or 0))
+            if guitar_part is not None:
+                melody_tab = without_ears_solo(melody_tab, work_dir)
+        if want_bass:
+            print("Listening to the bass...")
+            bass_part = bass_part_for_render(work_dir, Path(audio_path).name)
+        song_time, tuning = SongTime(), None
+        if assemble_kwargs.get("show_play_screen"):
+            sounds_in = capo_marker["original_key"] if capo_marker else song.chord_track.key
+            tuning = tuning_for_render(work_dir, Path(audio_path).name, sounds_in,
+                                       _key_client() if lookups_allowed else None)
+            if easy_variant:
+                tuning = tuning.in_standard()
+            print("Finding the bar lines and time signature...")
+            song_time = song_time_for_render(work_dir, Path(audio_path).name, _key_client() if lookups_allowed else None)
+        shown_track = replace(song.chord_track, bpm=true_tempo(song.chord_track.bpm, song_time.bars))
         assemble_video(
-            song.lines, song.chord_track, images_dir, audio_path, final_path,
+            song.lines, shown_track, images_dir, audio_path, final_path,
             resolve_font(chosen_font),
             chord_legend_labels=ordered_unique_chords(song.chord_track),
             capo=capo,
             key_label=capo_marker["original_key"] if capo_marker else None,
             melody_tab=melody_tab,
+            guitar_part=guitar_part,
+            bass_part=bass_part,
+            song_time=song_time,
+            tuning=tuning,
             **assemble_kwargs,
         )
         (work_dir / HELD_MARKER).unlink(missing_ok=True)        # the video exists now (Render Anyway, or a Redo that passes)
+        if settings is not None and not is_song_version(work_dir) and not (work_dir / STATE_FILENAME).exists():
+            atomic_write_text(work_dir / WATCH_FIRST_FILE, "{}")
 
         # Owner, 2026-09-23: "have a easy chord setting, so if i have that checked it will convert to easy
         # chord?" -- "any video make." Every future Generate/Redo/Batch run that lands in a hard key also
         # gets its own EASY CHORD (capo) variant when this is on, rendered with the same Settings as this video; an
         # EASY version this song already has is remade, or set aside when it no longer matches the song (issue #7
         # review). Never raises: a problem there must never make this finished video look like it failed.
-        _make_thumbnail_after_render(work_dir, settings)
+        _make_thumbnail_after_render(work_dir, thumbnail_settings)
         _update_easy_version_after_render(work_dir, song, settings, font_path)
+        update_bass_video_after_render(work_dir, settings, font_path)
 
     if end_idx < STAGES.index("render"):
         # Stopped early (a vetting-only call): no video was made, so there is no redo/cleared-log entry to
@@ -1963,6 +2175,9 @@ def run_pipeline(
         return None
 
     _record_finished(work_dir, song, share=timing_share)
+    # A version made inside its song's own run leaves the stems to that run; made on its own, it removes what it had made again.
+    if final_path.is_file() and not (easy_variant and had_stems):
+        clean_up_after_song(original_song_dir(work_dir))
     report("done")
     return final_path
 
@@ -2162,8 +2377,9 @@ def build_capo_variant(
     song = load_song(work_dir / "lyrics_timed.json")
     capo_fret, shape_key = capo_and_shape_key(song.chord_track.key)
     base_settings = settings if settings is not None else Settings.load()
-    capo_chords = transpose_chord_track(song.chord_track, capo_fret, shape_key, prefer_flats=base_settings.prefer_flats)
-    if not capo_track_matches(song.chord_track, capo_chords, capo_fret):
+    simple_chords = simplify_chord_track(song.chord_track)              # the EASY version never shows a sus or slash chord
+    capo_chords = transpose_chord_track(simple_chords, capo_fret, shape_key, prefer_flats=base_settings.prefer_flats)
+    if not capo_track_matches(simple_chords, capo_chords, capo_fret):
         raise RuntimeError(f"the EASY CHORD chords for {work_dir.name} are not the song's own chords shifted by capo {capo_fret}")
 
     if audio_path_override is not None:

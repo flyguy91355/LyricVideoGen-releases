@@ -37,7 +37,10 @@ from .dismissed_songs import dismiss_song, load_dismissed, undismiss_song
 from .owner_lyrics import load_editable_lyrics, save_owner_lyrics
 from .pipeline import (
     STAGES,
+    CHORD_HOLD_PREFIX,
+    TABS_HOLD_PREFIX,
     HeldBeforeVideo,
+    check_disk_space as _check_disk_space,
     run_pipeline,
     build_capo_variant,
     slugify as _slugify,
@@ -56,7 +59,7 @@ from .pipeline import (
     easy_version_waits_on_key,
 )
 from .owner_whisper import current_lyric_line_texts, owner_whisper_corrections, save_owner_whisper_line
-from .models import load_song
+from .models import BASS_DIR, VERSION_DIRS, is_song_version, load_song, original_song_dir
 from .run_resume import STAGE_WORDS, find_unfinished_runs, finish_run, note_stage, start_run
 from .owner_verified import mark_verified, upload_label
 from .settings import Settings
@@ -103,7 +106,7 @@ from .youtube_upload_count_state import load_uploads_today, record_upload
 # gui-behavior (issue #7 review): one upload run at a time, one comment scan at a time, EASY CHORD folders included.
 import json
 from .batch import holds_other_recording, stored_song_identity, work_dir_for
-from .pipeline import review_concern, waits_to_be_watched
+from .pipeline import WATCH_NEW_VIDEO_REASON, approve_versions, review_concern, waits_to_be_watched
 from .ai_generated import WATCH_FIRST_REASON, ai_song_kind, is_ai_generated
 from .key_note import description_correction_notes
 from .fetch_lyrics import LyricsSourceDown
@@ -210,6 +213,23 @@ def _count_scheduled_song(record, made: bool) -> None:
         print(f"WARNING: could not count today's scheduled song: {type(e).__name__}: {e}", file=sys.stderr)
 
 
+def _goes_with_todays_song(work_dir: Path) -> bool:
+    """A bass or EASY video whose song was uploaded today: one song a day means all of its videos (owner, 2027-01-01)."""
+    if not is_song_version(work_dir):
+        return False
+    state = load_youtube_state(original_song_dir(work_dir))
+    try:
+        return state is not None and datetime.fromisoformat(state.uploaded_at).date() == datetime.now().date()
+    except ValueError:
+        return False
+
+
+def _songs_then_versions(work_root: Path, slugs: list[str]) -> tuple[list[str], list[str]]:
+    """(the songs, the versions whose song is already on YouTube): a bass or EASY video never goes out before its song."""
+    return [s for s in slugs if not _is_easy_variant(s)], [
+        s for s in slugs if _is_easy_variant(s) and _state_file_exists(work_root / _easy_variant_parent(s))]
+
+
 def _upload_within_todays_cap(youtube_client, anthropic_client, work_dir: Path, settings: Settings,
                               only_if_not_uploaded: bool) -> str:
     """One upload, counted against today's cap as a single step. "uploaded", "already" (another run uploaded it first --
@@ -217,14 +237,16 @@ def _upload_within_todays_cap(youtube_client, anthropic_client, work_dir: Path, 
     with _UPLOAD_SLOT_LOCK:
         if only_if_not_uploaded and _state_file_exists(work_dir):
             return "already"
-        if _uploads_remaining_today(settings) <= 0:
+        with_its_song = _goes_with_todays_song(work_dir)
+        if not with_its_song and _uploads_remaining_today(settings) <= 0:
             return "deferred"
         try:
             schedule_upload(youtube_client, anthropic_client, work_dir, settings,
                             only_if_not_uploaded=only_if_not_uploaded)
         except AlreadyUploaded:
             return "already"
-        record_upload()
+        if not with_its_song:
+            record_upload()
         return "uploaded"
 
 
@@ -730,10 +752,19 @@ def _uploads_remaining_today(settings: Settings) -> int:
 
 
 def _is_easy_variant(slug: str) -> bool:
-    """A "<song>/easychords" slug: an EASY CHORD (capo) version nested in its song's folder (pipeline.build_capo_variant).
+    """A "<song>/easychords" or "<song>/bassvideo" slug: a version of a song nested in its folder (build_capo_variant, bass_video.py).
     It is remade from its song, never run through the pipeline itself (see _show_flagged_details)."""
     parts = Path(slug).parts
-    return len(parts) > 1 and parts[-1] == "easychords"
+    return len(parts) > 1 and parts[-1] in VERSION_DIRS
+
+
+def _is_bass_version(slug: str) -> bool:
+    """A "<song>/bassvideo" slug."""
+    return _is_easy_variant(slug) and Path(slug).name == BASS_DIR
+
+
+def _rebuild_label(slug: str) -> str:
+    return "Rebuild bass video" if _is_bass_version(slug) else "Rebuild EASY version"
 
 
 def _easy_variant_parent(slug: str) -> str:
@@ -748,10 +779,11 @@ def _refuse_easy_variant(slug: str, action: str) -> bool:
     second, doubly-transposed capo version inside it)."""
     if not _is_easy_variant(slug):
         return False
+    kind = "bass" if _is_bass_version(slug) else "EASY CHORD"
     messagebox.showinfo(
-        "EASY CHORD version",
-        f'"{slug}" is the EASY CHORD version of "{_easy_variant_parent(slug)}" -- its lyrics, timing and key come from '
-        f"that song. Use {action} on that song, then Rebuild EASY version.",
+        f"{kind} version",
+        f'"{slug}" is the {kind} version of "{_easy_variant_parent(slug)}" -- its lyrics, timing and key come from '
+        f"that song. Use {action} on that song, then {_rebuild_label(slug)}.",
     )
     return True
 
@@ -803,7 +835,7 @@ def _waiting_ai_songs(work_root: Path) -> list[str]:
     flagged = set(list_flagged_songs(work_root))
     return [
         s for s in list_pending_uploads(work_root)
-        if s not in dismissed and s not in flagged and is_ai_generated(work_root / s)
+        if s not in dismissed and s not in flagged and is_ai_generated(work_root / s) and not _is_bass_version(s)
     ]
 
 
@@ -868,7 +900,7 @@ def _maybe_upload_to_youtube(work_dir: Path, settings: Settings, work_root: Path
     except Exception:
         pass  # missing/corrupt file must never block an otherwise-normal upload
     if waits_to_be_watched(work_dir):
-        return  # a new AI song (Create a Song): the owner watches it first
+        return  # a new AI song (Create a Song), or chords in doubt: the owner watches it first
     if key_state(work_dir) != "confirmed":
         return  # its key is unchecked or waiting for the owner -- never uploaded (see Set Key in the review panel)
     state = load_youtube_state(work_dir)
@@ -940,6 +972,8 @@ def _record_owner_verification(work_dir: Path) -> None:
     mark_verified(
         work_dir, automatic_share=None if report is None else report.share, needed=None if report is None else report.needed,
     )
+    if not is_song_version(work_dir):
+        approve_versions(work_dir)
 
 
 def _retry_pending_uploads(
@@ -993,7 +1027,7 @@ def _retry_pending_uploads(
         except IncompleteVideo as e:
             # Not an upload failure: the video itself must be made again (cut short, no audio, missing). Nothing was sent
             # or paid for; the auto-retry backs off from it like any failed song.
-            results["failed"].append((slug, f"the video must be made again (Redo, or Rebuild EASY version): {e}"))
+            results["failed"].append((slug, f"the video must be made again (Redo, or rebuild its EASY or bass version): {e}"))
             continue
         except (BadPictures, PicturesNotChecked) as e:
             # Nothing sent or paid for: a bad picture holds the song (Flagged: Render Anyway), and one that could not be
@@ -2137,6 +2171,7 @@ class LyricVideoGUI:
                 voice, style, band, about = plan_scheduled_song(client, load_roster(),
                                                                 styles=allowed_styles(self.settings.ai_song_styles))
                 print(f"Scheduled song (Settings: New AI songs to make per day): {voice} {style}, band: {band}.\nAbout: {about}")
+            _check_disk_space(PROJECT_ROOT / "work")        # before the song is paid for
             created = create_song(
                 PROJECT_ROOT / "work", voice, style, about, band, client, os.environ.get("REPLICATE_API_TOKEN", ""),
                 scheduled=scheduled,
@@ -3375,33 +3410,35 @@ class LyricVideoGUI:
         thread.start()
         self.root.after(100, self._poll_queue)
 
-    def _run_easy_chord_backfill_worker(self, slugs: list[str]) -> None:
-        """Builds each selected song's EASY CHORD (capo) variant in turn -- one bad song (missing images,
+    def _run_easy_chord_backfill_worker(self, slugs: list[str], bass: bool = False) -> None:
+        """Builds each selected song's EASY CHORD (capo) variant (`bass`: its bass version) in turn -- one bad song (missing images,
         corrupt chord track) is caught and logged, never aborting the rest, same convention as every other
         batch operation in this app (_run_batch_worker above). Every render uses the owner's Settings, exactly like
         the songs' own videos (issue #7 review: they were rendered with the factory defaults -- no support overlay,
         default resolution, colors and count-in), from one snapshot taken here so a Settings change mid-run never
         splits the batch. A song that is not built is reported with the reason, never as built; memory is released
         after every song, as after every Batch song (each one is a full render in this same process)."""
+        from .bass_video import bass_video_problem, build_bass_video
         from .pipeline import easy_chord_build_problem
 
+        kind = "bass" if bass else "EASY CHORD"
         writer = _QueueWriter(self._queue)
         old_stdout, old_stderr = sys.stdout, sys.stderr
         sys.stdout, sys.stderr = writer, writer
-        results = {"succeeded": [], "failed": []}
+        results = {"succeeded": [], "failed": [], "kind": kind}
         try:
             settings = replace(self.settings)
             for index, slug in enumerate(slugs, start=1):
                 self._queue.put(("batch_file_start", (index, len(slugs), slug)))
                 work_dir = PROJECT_ROOT / "work" / slug
                 try:
-                    if build_capo_variant(work_dir, settings=settings) is None:
+                    if (build_bass_video if bass else build_capo_variant)(work_dir, settings=settings) is None:
                         # Nothing was built (its key is not settled, already easy, its audio is gone): never a success.
-                        reason = easy_chord_build_problem(work_dir) or "see the log for why"
+                        reason = (bass_video_problem if bass else easy_chord_build_problem)(work_dir) or "see the log for why"
                         results["failed"].append((slug, f"not built -- {reason}"))
-                        print(f"{slug}: EASY CHORD version NOT built -- {reason}")
+                        print(f"{slug}: {kind} version NOT built -- {reason}")
                     else:
-                        print(f"{slug}: EASY CHORD version built.")
+                        print(f"{slug}: {kind} version built.")
                         results["succeeded"].append(slug)
                 except Exception as e:
                     results["failed"].append((slug, f"{type(e).__name__}: {e}"))
@@ -3425,14 +3462,14 @@ class LyricVideoGUI:
         self._refresh_retry_upload_options()
         not_built = [(slug, reason) for slug, reason in results["failed"] if reason.startswith("not built")]
         errors = [(slug, reason) for slug, reason in results["failed"] if not reason.startswith("not built")]
-        lines = [f"Built {len(results['succeeded'])} EASY CHORD version(s)."]
+        lines = [f"Built {len(results['succeeded'])} {results.get('kind', 'EASY CHORD')} version(s)."]
         if not_built:
             lines.append(f"{len(not_built)} not built:")
             lines.extend(f"  {slug}: {reason}" for slug, reason in not_built)
         if errors:
             lines.append(f"{len(errors)} failed:")
             lines.extend(f"  {slug}: {reason}" for slug, reason in errors)
-        messagebox.showinfo("EASY CHORD generation results", "\n".join(lines))
+        messagebox.showinfo(f"{results.get('kind', 'EASY CHORD')} generation results", "\n".join(lines))
 
     def _refresh_easy_chord_backfill_list(self) -> None:
         """Re-scans the EASY CHORD backfill checklist from the filesystem, in the background (issue #7): songs whose EASY
@@ -4046,8 +4083,9 @@ class LyricVideoGUI:
             notes.append("Held before the video -- no video was made.")
         if easy:
             notes.append(
-                f'EASY CHORD version of "{row["parent"]}": its lyrics, timing and key come from that song. Fix them there '
-                "(Edit Lyrics / Redo / Set Key on that song), then use Rebuild EASY version here."
+                f'{"Bass" if _is_bass_version(slug) else "EASY CHORD"} version of "{row["parent"]}": its lyrics, timing and key '
+                "come from that song. Fix them there (Edit Lyrics / Redo / Set Key on that song), then use "
+                f"{_rebuild_label(slug)} here."
             )
         pane.title_label.configure(text=slug)
         pane.concern_label.configure(text=row["concern"] or "(no concern text saved)")
@@ -4065,6 +4103,7 @@ class LyricVideoGUI:
             "rebuild_easy": easy,
         }
         buttons["watch"].configure(text="▶ Watch" if has_video else "▶ Play MP3")
+        buttons["rebuild_easy"].configure(text=_rebuild_label(slug))
         for key, b in buttons.items():
             b.configure(state="normal" if enabled[key] else "disabled")
 
@@ -4119,8 +4158,9 @@ class LyricVideoGUI:
             concern = review_concern(song_dir)
         except Exception:
             pass
-        watch_first = concern == WATCH_FIRST_REASON
-        lyrics_concern = bool(concern) and not watch_first
+        watch_first = concern in (WATCH_FIRST_REASON, WATCH_NEW_VIDEO_REASON)
+        chords_unsure = CHORD_HOLD_PREFIX in concern
+        lyrics_concern = bool(concern) and not watch_first and not concern.startswith((CHORD_HOLD_PREFIX, TABS_HOLD_PREFIX))
         easy = _is_easy_variant(slug)
         parent = _easy_variant_parent(slug)
         uploaded = _state_file_exists(song_dir)       # an unreadable youtube_state.json still means uploaded (F106)
@@ -4130,7 +4170,7 @@ class LyricVideoGUI:
         key_waiting = (not uploaded and key_state(song_dir) != "confirmed") or easy_waits
         if easy_waits:
             key_concern = (
-                f"{KEY_HOLD_PREFIX} its EASY CHORD version waits for this song's key -- Set Key, then Rebuild EASY version."
+                f"{KEY_HOLD_PREFIX} its EASY CHORD or bass version waits for this song's key -- Set Key, then rebuild that version."
             )
             concern = "\n".join(part for part in (concern, key_concern) if part).strip()
         elif key_waiting:
@@ -4153,6 +4193,8 @@ class LyricVideoGUI:
             reasons.append("key (EASY waits)")
         elif key_waiting:
             reasons.append("key")
+        if chords_unsure:
+            reasons.append("chords")
         if lyrics_concern:
             reasons.append("lyrics/timing")
         if watch_first:
@@ -4475,6 +4517,12 @@ class LyricVideoGUI:
                 "the video.",
             )
             return
+        if concern.startswith(CHORD_HOLD_PREFIX):
+            messagebox.showinfo("Held for the chords", f"No video was made yet.\n\n{concern}\n\nIt is in {where}.")
+            return
+        if concern.startswith(TABS_HOLD_PREFIX):
+            messagebox.showinfo("Held for its tabs", f"No video was made yet.\n\n{concern}\n\nIt is in {where}.")
+            return
         messagebox.showinfo(
             "Held for review",
             f"No video was made.\n\n{concern}\n\nIt is in {where}: edit the lyrics and Redo it, or use Render Anyway to "
@@ -4551,10 +4599,10 @@ class LyricVideoGUI:
         the capo; issue #7 review). Its song's key must be settled first; if not, the result says so."""
         if self._running:
             return
-        parent = _easy_variant_parent(slug)
+        parent, bass = _easy_variant_parent(slug), _is_bass_version(slug)
         if confirm and not messagebox.askyesno(
-            "Rebuild EASY version",
-            f'Rebuild the EASY CHORD (capo) version of "{parent}" from that song as it is now?\n\n'
+            _rebuild_label(slug),
+            f'Rebuild the {"bass" if bass else "EASY CHORD (capo)"} version of "{parent}" from that song as it is now?\n\n'
             "It reuses the song's own lyrics, timing, images and audio and only re-renders -- no new AI cost.",
         ):
             return
@@ -4563,10 +4611,10 @@ class LyricVideoGUI:
         self.redo_button.configure(state="disabled")
         self.batch_button.configure(state="disabled")
         self.generate_easy_chord_backfill_button.configure(state="disabled")
-        self.status_var.set("Rebuilding the EASY CHORD version...")
+        self.status_var.set(f"Rebuilding the {'bass' if bass else 'EASY CHORD'} version...")
         self.progress_bar.set(0.0)
         self._clear_log()
-        thread = threading.Thread(target=self._run_easy_chord_backfill_worker, args=([parent],), daemon=True)
+        thread = threading.Thread(target=self._run_easy_chord_backfill_worker, args=([parent], bass), daemon=True)
         thread.start()
         self.root.after(100, self._poll_queue)
 
@@ -4671,7 +4719,8 @@ class LyricVideoGUI:
         dismissed = load_dismissed("pending")
         flagged = set(list_flagged_songs(PROJECT_ROOT / "work"))
         pending = [
-            s for s in list_pending_uploads(PROJECT_ROOT / "work") if s not in dismissed and s not in flagged
+            s for s in list_pending_uploads(PROJECT_ROOT / "work")
+            if s not in dismissed and s not in flagged
         ]
         pending = _auto_retry_due(self, pending, now)
         if not pending:
@@ -4681,7 +4730,12 @@ class LyricVideoGUI:
         if not _UPLOAD_RUN_LOCK.acquire(blocking=False):
             return  # a manual run started meanwhile
         try:
-            results = _retry_pending_uploads(PROJECT_ROOT / "work", self.settings, pending)
+            work_root = PROJECT_ROOT / "work"
+            results = _retry_pending_uploads(work_root, self.settings, _songs_then_versions(work_root, pending)[0])
+            versions = _songs_then_versions(work_root, pending)[1]           # asked again: a song that just went out brings its own
+            if versions and (load_quota_blocked_until() or now) <= now:
+                more = _retry_pending_uploads(work_root, self.settings, versions)
+                results = {k: results.get(k, []) + more.get(k, []) for k in {*results, *more}}
         finally:
             _UPLOAD_RUN_LOCK.release()
         _note_auto_retry_results(self, results, now)

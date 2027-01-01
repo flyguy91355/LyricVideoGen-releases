@@ -1337,7 +1337,7 @@ def _a_melody_tab():
 
     return MelodyTab(sections=[Section(0.0, 1.0, "melody"), Section(1.0, 6.0, "lead")],
                      notes=[Note(0.2, 0.5, 64, 0.5), Note(0.5, 0.9, 67, 0.5)],
-                     melody_agreement=0.9, lead_shown=0, lead_empty=1)
+                     lead_shown=0, lead_empty=1)
 
 
 def _render_one_frame(tmp_path, monkeypatch, test_font_path, at, **kwargs):
@@ -1370,7 +1370,7 @@ def test_frames_with_a_melody_tab_draw_the_strip_and_raise_the_chord_bar(tmp_pat
 def test_frames_without_a_melody_tab_are_unchanged(tmp_path, monkeypatch, test_font_path):
     from lyricvideo.melody_tab import MelodyTab
 
-    for tab in (None, MelodyTab(sections=[], notes=[], melody_agreement=0.2, lead_shown=0, lead_empty=0)):
+    for tab in (None, MelodyTab(sections=[], notes=[], lead_shown=0, lead_empty=0)):
         seen, _frame = _render_one_frame(tmp_path, monkeypatch, test_font_path, 0.3, melody_tab=tab)
 
         assert seen["bar"] == [False]
@@ -1408,7 +1408,7 @@ def _a_tab_with_a_solo():
 
     return MelodyTab(sections=[Section(0.0, 1.0, "melody"), Section(1.0, 6.0, "lead")],
                      notes=[Note(0.2, 0.5, 64, 0.5), Note(0.5, 0.9, 67, 0.5), Note(2.0, 3.5, 71, 0.5, "lead")],
-                     melody_agreement=0.9, lead_shown=1, lead_empty=0)
+                     lead_shown=1, lead_empty=0)
 
 
 _G_THEN_D = ChordTrack(events=[ChordEvent(0.0, 2.5, "G"), ChordEvent(2.5, 6.0, "D")], key="G major")
@@ -1455,7 +1455,7 @@ def test_with_the_neck_off_frames_are_todays(tmp_path, monkeypatch, test_font_pa
 def test_the_neck_needs_tab_notes(tmp_path, monkeypatch, test_font_path):
     from lyricvideo.melody_tab import MelodyTab
 
-    for tab in (None, MelodyTab(sections=[], notes=[], melody_agreement=0.2, lead_shown=0, lead_empty=0)):
+    for tab in (None, MelodyTab(sections=[], notes=[], lead_shown=0, lead_empty=0)):
         seen, _frame = _render_one_frame(tmp_path, monkeypatch, test_font_path, 0.3, melody_tab=tab,
                                          show_guitar_neck=True)
 
@@ -1484,7 +1484,11 @@ def test_assemble_video_takes_every_render_setting(tmp_path, monkeypatch, test_f
     seen, _frame = _render_one_frame(tmp_path, monkeypatch, test_font_path, 0.3, melody_tab=_a_melody_tab(),
                                      **kwargs)
 
-    assert len(seen["neck"]) == 1                              # the owner's default: the neck is on
+    assert seen["neck"] == seen["bar"] == []                   # the owner's default: the play-along screen
+
+    seen, _frame = _render_one_frame(tmp_path, monkeypatch, test_font_path, 0.3, melody_tab=_a_melody_tab(),
+                                     **{**kwargs, "show_play_screen": False})
+    assert len(seen["neck"]) == 1                              # with it off, the old screen and its neck
 
 
 def _scene_spy(monkeypatch):
@@ -1558,3 +1562,68 @@ def test_the_next_line_does_not_repeat_the_chord_the_current_line_ends_on(tmp_pa
 
     scene = seen[-1][0]
     assert [m.label for m in scene.lines[0].chords] == ["G"] and scene.lines[1].chords == []
+
+
+# ---- the play-along screen (play_screen.py; owner, 2026-12-26) ----
+
+def test_the_play_screen_takes_the_place_of_the_bar_strip_and_neck(tmp_path, monkeypatch, test_font_path):
+    from lyricvideo import assemble as assemble_module
+    from lyricvideo.bars import Bars
+    from lyricvideo.time_signature import SongTime
+
+    drawn = []
+    real = assemble_module.PlayScreen
+
+    class Spy(real):
+        def draw(self, frame, t, chord):
+            drawn.append((self, t, chord))
+            return super().draw(frame, t, chord)
+
+    monkeypatch.setattr(assemble_module, "PlayScreen", Spy)
+    song_time = SongTime(Bars([(0.5 * i, i % 4 + 1) for i in range(12)], 4, 1.0), "4/4")
+    seen, frame = _render_one_frame(tmp_path, monkeypatch, test_font_path, 0.3, melody_tab=_a_tab_with_a_solo(),
+                                    show_guitar_neck=True, chord_track=_G_THEN_D, show_play_screen=True,
+                                    song_time=song_time, capo=2, key_label="A major", show_melody_row=True)
+    assert seen["bar"] == seen["strip"] == seen["neck"] == []
+    (screen, t, chord), = drawn
+    assert t == pytest.approx(0.3) and chord == "G" and frame.shape[:2] == (1080, 1920)
+    assert [r.name for r in screen.rows] == ["Lead", "Melody"] and screen.lead_times == ((2.0, 3.5),)
+    assert screen.bars is song_time.bars and screen.capo == 2
+    assert screen.lead_without_capo                          # the capo is for the chords only (owner, 2027-01-01)
+    from lyricvideo.melody_tab import tab_notes
+    assert list(screen.rows[0].notes) == [n for n in tab_notes(_a_tab_with_a_solo()) if n.part == "lead"]
+
+
+def test_the_play_screen_has_one_tab_and_the_whole_picture_above_it(tmp_path, monkeypatch, test_font_path):
+    """Owner, 2026-12-28: no melody, no neck, no bass; the pictures fitted above the rows, never stretched."""
+    import numpy
+
+    from lyricvideo import assemble as assemble_module
+    from lyricvideo.guitar_part import GuitarPart
+    from lyricvideo.settings import Settings
+
+    screens, scenes = [], []
+    real, real_scene = assemble_module.PlayScreen, assemble_module.draw_scene
+    monkeypatch.setattr(assemble_module, "PlayScreen", lambda *a, **k: screens.append(real(*a, **k)) or screens[-1])
+    monkeypatch.setattr(assemble_module, "draw_scene",
+                        lambda scene, bg, font, **k: scenes.append((bg, k)) or real_scene(scene, bg, font, **k))
+    picture = Image.new("RGB", (1344, 768), (200, 60, 40))
+    for key in {s.image_key for s in assemble_module.build_image_timeline(
+            [LyricLine(words=[Word(word="hi", start_time=0.0, end_time=1.0)], start_time=0.0, end_time=1.0)], _G_THEN_D, 6.0, 2.0)}:
+        picture.save(tmp_path / f"{key}.png")
+    kwargs = {**Settings().render_kwargs(), "frame_size": (1920, 1080)}
+    seen, frame = _render_one_frame(tmp_path, monkeypatch, test_font_path, 0.3, melody_tab=_a_tab_with_a_solo(),
+                                    guitar_part=GuitarPart([], [.5 * i for i in range(12)], [(0.0, 6.0)]),
+                                    chord_track=_G_THEN_D, **kwargs)
+    (screen,), (bg, drawn) = screens, scenes[-1]
+    assert [r.name for r in screen.rows] == ["Guitar"] and screen.layout.neck_y is None and screen.top == 700
+    assert drawn["font_size"] == 70 and drawn["tab_strip"] == screen.top_frac
+    red = numpy.asarray(bg).astype(int)[..., 0]
+    assert red[350, 960] > 120 and red[350, 20] < red[350, 960] * .8 and (red[701:] == 11).all()
+    assert frame.shape[:2] == (1080, 1920)
+
+
+def test_the_play_screen_needs_neither_notes_nor_bars(tmp_path, monkeypatch, test_font_path):
+    seen, frame = _render_one_frame(tmp_path, monkeypatch, test_font_path, 0.3, show_play_screen=True,
+                                    show_guitar_neck=True)
+    assert seen["bar"] == [] and frame.shape[:2] == (1080, 1920)

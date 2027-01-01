@@ -23,6 +23,7 @@ import threading
 from datetime import datetime
 from pathlib import Path
 
+from .chord_doubt import clear_chord_doubt
 from .cleared_log import record_cleared
 from .models import Song, atomic_write_text, display_slug, load_song
 
@@ -92,6 +93,7 @@ def mark_verified(song_dir: Path, automatic_share: float | None = None, needed: 
     except Exception:
         pass                                        # an unreadable file keeps only the whole-file hash
     atomic_write_text(song_dir / FILENAME, json.dumps(record, indent=2))
+    clear_chord_doubt(song_dir)
     score = "no automatic score" if automatic_share is None else f"automatic {automatic_share:.0%}"
     record_cleared(display_slug(song_dir), f"verified by the owner ({score})")
 

@@ -10,6 +10,8 @@ from __future__ import annotations
 from datetime import datetime
 from pathlib import Path
 
+from .models import original_song_dir
+
 BANNED_FILE = "BANNED_ON_YOUTUBE.txt"
 
 
@@ -21,7 +23,7 @@ def is_banned(folder: Path) -> bool:
     folder = Path(folder)
     if (folder / BANNED_FILE).exists():
         return True
-    return folder.name == "easychords" and (folder.parent / BANNED_FILE).exists()
+    return (original_song_dir(folder) / BANNED_FILE).exists()
 
 
 def mark_banned(folder: Path, reason: str = "YouTube banned this video") -> Path:

@@ -518,8 +518,16 @@ class SettingsPanel(ctk.CTkScrollableFrame):
         self._slider("chord_legend_size", "Chord chart size", 40, 150, 22, lambda v: f"{int(v)}%")
         self._slider("chord_diagram_panel_alpha", "Chord chart background opacity", 0, 255, 51,
                      lambda v: f"{int(v / 255 * 100)}%", parse=_parse_percent_of_255)
-        self._check("show_melody_tab", "Show melody tab (bottom)")
-        self._check("show_guitar_neck", "Show guitar neck")
+        self._check("show_play_screen", "New play-along screen")
+        self._slider("play_lyric_size", "New screen: lyric size", 40, 90, 50, lambda v: f"{int(v)}px")
+        self._check("show_strum_pattern", "New screen: strum pattern")
+        self._check("hold_without_tabs", "Hold a new song until it has tabs")
+        self._check("show_guitar_tab", "New screen: guitar tab")
+        self._check("show_bass_tab", "New screen: bass tab")
+        self._check("show_melody_row", "New screen: melody tab")
+        self._check("show_neck_row", "New screen: guitar neck")
+        self._check("show_melody_tab", "Old screen: melody tab")
+        self._check("show_guitar_neck", "Old screen: guitar neck")
         self._check("show_lyric_chords", "Chord names over lyrics")
 
         self._section("AI songs")
@@ -531,6 +539,9 @@ class SettingsPanel(ctk.CTkScrollableFrame):
         self._section("EASY CHORD (capo) videos")
         self._check("generate_easy_chord_versions",
                      "Also generate an EASY CHORD (capo) version for hard-key songs")
+
+        self._section("Bass videos")
+        self._check("generate_bass_videos", "Also make a bass player's video")
 
         self._section("Image pacing")
         self._slider("image_min_hold_seconds", "Minimum image hold (instrumental sections)", 0.5, 8.0, 15,
@@ -581,13 +592,14 @@ class SettingsPanel(ctk.CTkScrollableFrame):
         self._check("youtube_made_for_kids", "Made for kids")
         self._text("youtube_upload_times", "Real-band publish times (HH:MM,...)")
         self._text("youtube_ai_upload_times", "My AI song publish times (HH:MM)")
+        self._text("youtube_version_upload_times", "Bass and EASY publish times, same day")
         self._slider(
             "youtube_uploads_per_day", "Real-band videos published per day", 1, 10, 9, lambda v: f"{int(v)}/day",
             on_value_change=self._regenerate_upload_times,
         )
         self._slider("youtube_ai_every_days", "AI song every N days", 0, 7, 7,
                      lambda v: "off" if int(v) < 2 else f"every {int(v)} days")
-        self._slider("youtube_max_uploads_per_day", "Upload limit per day (all videos)", 1, 10, 9, lambda v: f"{int(v)}/day")
+        self._slider("youtube_max_uploads_per_day", "Songs uploaded per day (with versions)", 1, 10, 9, lambda v: f"{int(v)}/day")
         self._slider("youtube_quota_retry_hours", "Retry wait after quota exceeded", 1, 48, 47,
                      lambda v: f"{int(v)}h")
 

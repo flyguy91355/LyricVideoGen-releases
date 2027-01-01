@@ -15,10 +15,10 @@ import threading
 import time
 from pathlib import Path
 
-from .chord_theory import NOTES_SHARP, is_easy_key, key_name, load_easy_chord_capo_marker, ordered_unique_chords
+from .chord_theory import NOTES_SHARP, is_easy_key, key_name, load_easy_chord_capo_marker, ordered_unique_chords, simplify_chord_track
 from .key_decision import load_decision, load_owner_key
 from .key_estimate import parse_key
-from .models import load_song
+from .models import BASS_DIR, load_song, original_song_dir
 from .ai_generated import AI_SONG_FILE, ai_song_kind
 from .youtube import (
     add_video_to_playlist, create_playlist, find_own_playlist_by_title, find_playlist_by_id, get_playlist_description,
@@ -27,7 +27,7 @@ from .youtube import (
 from .youtube_comment_state import PendingComment, add_pending_comment, load_pending_comments
 from .youtube_metadata import GENRES, classify_genres, draft_engagement_comment
 from .youtube_playlist_state import load_playlist_ids, save_playlist_id
-from .youtube_state import EASY_CHORD_SUBDIR, atomic_write_text, load_youtube_state, uploaded_song_dirs
+from .youtube_state import atomic_write_text, load_youtube_state, uploaded_song_dirs
 
 _PLAYLIST_PROPAGATION_RETRIES = 3
 _PLAYLIST_PROPAGATION_DELAY_SECONDS = 2.0
@@ -98,6 +98,10 @@ _CHORD_COUNT_PLAYLISTS = {
 
 # The fixed playlists whose membership depends on the song's key -- (cache key, title, description). Reconciled both
 # ways by organize_video (added when the key qualifies, removed when it no longer does).
+BASS_PLAYLIST_KEY = "bass"
+BASS_PLAYLIST_TITLE = "BASS Play Along Songs"
+BASS_PLAYLIST_DESCRIPTION = "Play-along videos for bass players: a scrolling bass tab with the lyrics and chord names."
+
 EASY_LIKE_PLAYLISTS = [
     (EASY_CHORD_PLAYLIST_KEY, EASY_CHORD_PLAYLIST_TITLE, EASY_CHORD_PLAYLIST_DESCRIPTION),
     (THREE_CHORD_PLAYLIST_KEY, THREE_CHORD_PLAYLIST_TITLE, THREE_CHORD_PLAYLIST_DESCRIPTION),
@@ -230,7 +234,7 @@ def _save_genres(work_dir: Path, genres: list[str]) -> None:
 def song_folder(work_dir: Path) -> Path:
     """The song's own folder: an EASY CHORD version (`<song>/easychords`) belongs to its song."""
     work_dir = Path(work_dir)
-    return work_dir.parent if work_dir.name == EASY_CHORD_SUBDIR else work_dir
+    return original_song_dir(work_dir)
 
 
 def saved_genres(song_dir: Path) -> list[str] | None:
@@ -328,13 +332,15 @@ def membership_key(work_dir: Path, song, key_override: str | None = None) -> str
 
 def wanted_easy_like_playlists(work_dir: Path, song, key_override: str | None = None) -> set[str]:
     """Which of the EASY CHORD / 3 CHORD / 4 CHORD playlists (their cache keys) this video belongs in."""
+    if Path(work_dir).name == BASS_DIR:
+        return set()                                # those lists are for guitar players; a bass video has its own
     key = membership_key(work_dir, song, key_override)
     if not key or not is_easy_key(key):
         return set()
     wanted = {EASY_CHORD_PLAYLIST_KEY}
     # Owner, 2026-09-23: "3 and 4 chord still has to have the easy chord rule" -- chord count alone isn't
     # enough; a 3- or 4-chord song in a hard key still isn't an easy song to play.
-    chord_count = len(ordered_unique_chords(song.chord_track))
+    chord_count = len(ordered_unique_chords(simplify_chord_track(song.chord_track)))    # G and G/B are one chord
     if chord_count in _CHORD_COUNT_PLAYLISTS:
         wanted.add(_CHORD_COUNT_PLAYLISTS[chord_count][0])
     return wanted
@@ -367,6 +373,9 @@ def organize_video(
     )
     add_video_to_playlist_with_retry(youtube_client, all_playlist_id, state.video_id)
 
+    if work_dir.name == BASS_DIR:
+        bass_id = get_or_create_playlist(youtube_client, BASS_PLAYLIST_KEY, BASS_PLAYLIST_TITLE, BASS_PLAYLIST_DESCRIPTION)
+        add_video_to_playlist_with_retry(youtube_client, bass_id, state.video_id)
     wanted = wanted_easy_like_playlists(work_dir, song, key_override)
     cached_ids = load_playlist_ids()
     for key, playlist_title, description in EASY_LIKE_PLAYLISTS:

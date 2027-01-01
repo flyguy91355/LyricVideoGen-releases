@@ -11,14 +11,18 @@ from collections import OrderedDict
 from pathlib import Path
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageEnhance
 
+from .chord_cards import ChordCards
 from .chord_diagram import clear_overlay_caches as _clear_diagram_overlay_caches
 from .chord_diagram import draw_capo_badge, draw_chord_legend
+from .chord_theory import merge_equal_neighbours
 from .layout import ImageSegment, _plausible_line_end, build_image_timeline, build_scene, song_chord_marks
 from .guitar_neck import draw_guitar_neck, neck_shows_lead
 from .melody_tab import tab_notes
 from .models import ChordTrack, LyricLine, current_chord_at
+from .picture_fit import BRIGHTNESS, ZOOM, fit_whole
+from .play_screen import PlayScreen, font_file, solo_spans
 from .render import (
     ACCENT_COLOR, DIM_TEXT_COLOR, FRAME_SIZE, apply_ken_burns, crossfade_backgrounds, draw_chord_bar, draw_countdown,
     draw_like_subscribe, draw_scene, draw_support_note, draw_support_overlay, ken_burns_preset_for_key,
@@ -26,6 +30,7 @@ from .render import (
 )
 from .render import clear_overlay_caches as _clear_render_overlay_caches
 from .tab_strip import draw_tab_strip
+from .time_signature import SongTime
 
 log = logging.getLogger(__name__)
 
@@ -228,8 +233,9 @@ class _BackgroundCache:
 
     def __init__(
         self, image_dir: Path, frame_size: tuple[int, int], fallback_color: tuple[int, int, int],
-        max_images: int = _IMAGE_CACHE_SIZE, order: list[str] | None = None,
+        max_images: int = _IMAGE_CACHE_SIZE, order: list[str] | None = None, whole: bool = False,
     ) -> None:
+        self._whole = whole                                 # fit_whole: never stretched, for the play-along screen
         self._image_dir = Path(image_dir)
         self._frame_size = tuple(frame_size)
         self._fallback_color = fallback_color
@@ -252,6 +258,8 @@ class _BackgroundCache:
             # (differently-sized) generation on EVERY frame was a full
             # extra resample per frame for the same pixels each time.
             with Image.open(path) as source:
+                if self._whole:
+                    return ImageEnhance.Brightness(fit_whole(source, self._frame_size)).enhance(BRIGHTNESS)
                 return source.convert("RGB").resize(self._frame_size)
         except Exception as e:
             self._unreadable.add(real_key)
@@ -381,8 +389,19 @@ def assemble_video(
     capo: int | None = None,
     key_label: str | None = None,
     melody_tab=None,
+    guitar_part=None,
+    bass_part=None,
     show_guitar_neck: bool = False,
     prefer_flats: bool = True,
+    show_play_screen: bool = False,
+    show_strum_pattern: bool = True,
+    show_guitar_tab: bool = True,
+    show_bass_tab: bool = False,
+    show_melody_row: bool = False,
+    show_neck_row: bool = False,
+    play_lyric_size: int = 70,
+    song_time=None,
+    tuning=None,
 ) -> None:
     out_path = Path(out_path)
     _load_moviepy()
@@ -393,7 +412,13 @@ def assemble_video(
     # per frame -- so every image swap point (line change or hold-respecting
     # instrumental chord block) and the crossfade around it are consistent
     # across the whole render. See build_image_timeline's own docstring.
+    chord_track = merge_equal_neighbours(chord_track)
     image_timeline = build_image_timeline(lines, chord_track, duration, min_hold_seconds)
+    # A guitar tuned down (guitar_tuning.py): from here on the chords are the ones it fingers, its frets counted from its own
+    # nut, and the key stays the one that sounds. The pictures above are filed under the chords' own names.
+    lowered = tuning.shift if tuning is not None else 0
+    if lowered:
+        key_label, chord_track = key_label or chord_track.key, tuning.played(chord_track)
 
     # A real band's count-in is always N beats, not N seconds -- how long
     # that actually takes depends on the song's own tempo (owner request,
@@ -402,10 +427,6 @@ def assemble_video(
     beat_duration = 60.0 / bpm
     countdown_beats = countdown_beat_count(countdown_beats, countdown_seconds, beat_duration)   # the count actually used
     countdown_duration = countdown_beats * beat_duration
-
-    get_image = _BackgroundCache(
-        image_dir, frame_size, fallback_color, order=[segment.image_key for segment in image_timeline],
-    ).get
 
     # Where the outgoing image's Ken Burns pan really was at the moment it stopped being the main image, per
     # timeline segment index (see outgoing_ken_burns_progress).
@@ -463,7 +484,9 @@ def assemble_video(
     # The melody tab strip (owner, 2026-12-13; melody_tab.py): only when the song has notes that passed their checks --
     # then the chord bar, lyrics, count-in and support note move up to make room. Placed once, frets from the capo; a
     # part left empty by its check gets no label.
-    strip_notes = tab_notes(melody_tab, capo or 0) if melody_tab is not None and melody_tab.notes else []
+    # On the play-along screen only the chords use the capo (owner, 2027-01-01): the lead keeps the main video's frets.
+    lead_capo = -lowered if show_play_screen else (capo or 0) - lowered
+    strip_notes = tab_notes(melody_tab, lead_capo) if melody_tab is not None and melody_tab.notes else []
     tab_strip = bool(strip_notes)
     strip_sections = [s for s in melody_tab.sections if any(s.start <= n.start < s.end for n in strip_notes)] \
         if tab_strip else []
@@ -471,6 +494,39 @@ def assemble_video(
     # notes; the chord bar and lyrics move up (render.WITH_NECK). No strip, no neck.
     neck = tab_strip and show_guitar_neck
     layout = WITH_NECK if neck else tab_strip
+    # The play-along screen (owner, 2026-12-26; play_screen.py) takes the place of the bar, strip and neck, and has its own
+    # chord charts, lyric size and pictures: each one whole, in the space above the rows (owner, 2026-12-28).
+    play_screen = cards = None
+    picture_size = frame_size
+    if show_play_screen:
+        play_screen = PlayScreen(
+            chord_track, strip_notes, song_time or SongTime(), font_path, key_label=key_label, capo=(capo or 0) - lowered,
+            lead_capo=lead_capo, prefer_flats=prefer_flats, show_neck=show_neck_row and not capo, show_badge=show_key_bpm, frame_size=frame_size,
+            accent_color=accent_color, panel_color=panel_color,
+            lead_times=solo_spans(strip_notes), guitar=guitar_part, show_strums=show_strum_pattern,
+            bass=bass_part if show_bass_tab else None, show_guitar=show_guitar_tab, show_melody=show_melody_row,
+            tuning=tuning,
+        )
+        layout, neck, tab_strip, lyric_size = play_screen.top_frac, False, False, play_lyric_size
+        picture_size = (frame_size[0], play_screen.top)
+        if show_chord_legend:
+            cards = ChordCards(
+                chord_track, font_file("Medium", font_path), frame_size=frame_size, accent_color=accent_color,
+                panel_color=panel_color, panel_alpha=chord_diagram_panel_alpha, scale=chord_legend_scale, capo=capo,
+            )
+    get_image = _BackgroundCache(
+        image_dir, picture_size, fallback_color, order=[segment.image_key for segment in image_timeline],
+        whole=play_screen is not None,
+    ).get
+
+    def picture(key: str, progress: float):
+        """The background picture `progress` of the way through its slow drift, at picture_size."""
+        start_x, start_y, end_x, end_y, zoom_start, zoom_end = ken_burns_preset_for_key(key)
+        if play_screen is not None:
+            zoom_start, zoom_end = ZOOM if zoom_end >= zoom_start else ZOOM[::-1]
+        return apply_ken_burns(get_image(key), progress, start_x, start_y, end_x, end_y, zoom_start, zoom_end,
+                               frame_size=picture_size)
+
     # While sung the neck shows the chord being played, in a solo the solo's notes (owner, 2026-12-17: "Show the
     # chord"), so it only ever gets the strip's lead notes.
     neck_notes = [n for n in strip_notes if n.part == "lead"]
@@ -500,49 +556,47 @@ def assemble_video(
             countdown_key = countdown_image_key()
             if countdown_key is not None:
                 scene = dataclasses.replace(scene, image_key=countdown_key, prev_image_key=None, image_blend=1.0)
-        start_x, start_y, end_x, end_y, zoom_start, zoom_end = ken_burns_preset_for_key(scene.image_key)
-        bg = apply_ken_burns(
-            get_image(scene.image_key), scene.ken_burns_progress,
-            start_x, start_y, end_x, end_y, zoom_start, zoom_end,
-            frame_size=frame_size,
-        )
+        bg = picture(scene.image_key, scene.ken_burns_progress)
         if scene.prev_image_key is not None and scene.image_blend < 1.0:
             # The outgoing image is frozen where its own Ken Burns pan stood on
             # its last moment as the main image (outgoing_ken_burns_progress),
             # rather than continuing to animate a pan nobody will see finish.
-            prev_x, prev_y, prev_end_x, prev_end_y, prev_zoom_start, prev_zoom_end = ken_burns_preset_for_key(
-                scene.prev_image_key
-            )
-            prev_bg = apply_ken_burns(
-                get_image(scene.prev_image_key), outgoing_ken_burns_progress(song_t),
-                prev_x, prev_y, prev_end_x, prev_end_y, prev_zoom_start, prev_zoom_end,
-                frame_size=frame_size,
-            )
-            bg = crossfade_backgrounds(prev_bg, bg, scene.image_blend)
+            bg = crossfade_backgrounds(
+                picture(scene.prev_image_key, outgoing_ken_burns_progress(song_t)), bg, scene.image_blend)
+        if play_screen is not None:                         # the panel covers the rest
+            above, bg = bg, Image.new("RGB", tuple(frame_size), tuple(panel_color))
+            bg.paste(above, (0, 0))
         frame = draw_scene(
             scene, bg, font_path, font_size=lyric_size, text_color=text_color, frame_size=frame_size,
             tab_strip=layout, lyric_chords=lyric_chords, lyric_chord_color=lyric_chord_color,
         )
         chord_t = first_chord_start if in_countdown else song_t   # count-in: the FIRST chord to play, NOW
-        frame = draw_chord_bar(
-            frame, chord_track, chord_t, font_path,
-            frame_size=frame_size, accent_color=accent_color, dim_text_color=dim_text_color,
-            panel_color=panel_color, panel_alpha=panel_alpha, chord_now_size=chord_now_size,
-            chord_next_size=chord_next_size, show_chord_timeline=show_chord_timeline,
-            show_key_bpm=show_key_bpm, timeline_window_sec=timeline_window_sec, key_label=key_label,
-            tab_strip=layout,
-        )
         current = current_chord_at(chord_track, chord_t)
-        frame = draw_chord_legend(
-            frame, chord_legend_labels or [], current.label if current is not None else None, font_path,
-            frame_size=frame_size, show_chord_legend=show_chord_legend, size_scale=chord_legend_scale,
-            accent_color=accent_color, text_color=text_color, dim_text_color=dim_text_color,
-            panel_color=panel_color, panel_alpha=chord_diagram_panel_alpha,
-        )
-        frame = draw_capo_badge(
-            frame, capo, font_path, frame_size=frame_size, accent_color=accent_color, text_color=text_color,
-            panel_color=panel_color, panel_alpha=chord_diagram_panel_alpha,
-        )
+        if play_screen is not None:
+            frame = play_screen.draw(frame, T - countdown_duration, current.label if current is not None else None)
+        else:
+            frame = draw_chord_bar(
+                frame, chord_track, chord_t, font_path,
+                frame_size=frame_size, accent_color=accent_color, dim_text_color=dim_text_color,
+                panel_color=panel_color, panel_alpha=panel_alpha, chord_now_size=chord_now_size,
+                chord_next_size=chord_next_size, show_chord_timeline=show_chord_timeline,
+                show_key_bpm=show_key_bpm, timeline_window_sec=timeline_window_sec, key_label=key_label,
+                tab_strip=layout,
+            )
+        if cards is not None:
+            frame = cards.draw(frame, chord_t)
+        if play_screen is None:
+            frame = draw_chord_legend(
+                frame, chord_legend_labels or [], current.label if current is not None else None, font_path,
+                frame_size=frame_size, show_chord_legend=show_chord_legend, size_scale=chord_legend_scale,
+                accent_color=accent_color, text_color=text_color, dim_text_color=dim_text_color,
+                panel_color=panel_color, panel_alpha=chord_diagram_panel_alpha,
+            )
+        if cards is None:                                   # the cards carry the capo themselves
+            frame = draw_capo_badge(
+                frame, capo, font_path, frame_size=frame_size, accent_color=accent_color, text_color=text_color,
+                panel_color=panel_color, panel_alpha=chord_diagram_panel_alpha,
+            )
         if tab_strip:                  # the count-in shows the first notes coming (real song time, below zero)
             frame = draw_tab_strip(frame, strip_notes, strip_sections, T - countdown_duration, font_path,
                                    frame_size=frame_size, accent_color=accent_color, panel_color=panel_color,

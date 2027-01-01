@@ -838,3 +838,42 @@ def test_like_subscribe_sits_below_a_two_line_corner_label(test_font_path):
     label_bottom = _note_rows_and_cols(
         draw_support_overlay(bg, "Tips", test_font_path, subtext="I earn"), bg)[1]
     assert two > one and two > label_bottom
+
+
+# ---- lyrics on the play-along screen: between the chord charts and the panel (owner, 2026-12-28) ----
+
+def _play_scene(texts, progress):
+    from lyricvideo.layout import Scene, SceneLine, SceneWord
+    lines = [SceneLine(words=[SceneWord(text=w, word_active=False) for w in text.split()], is_current=i == 0,
+                       distance_from_current=i) for i, text in enumerate(texts)]
+    return Scene(lines=lines, scroll_progress=progress, image_key="k", ken_burns_progress=0.0)
+
+
+def _inked_rows(scene, font, top, size=70):
+    import numpy as np
+    from lyricvideo.render import draw_scene
+    bg = Image.new("RGB", (1920, 1080), (90, 110, 120))
+    out = draw_scene(scene, bg, font, font_size=size, frame_size=(1920, 1080), tab_strip=top, lyric_chords=True)
+    rows = np.nonzero((np.asarray(out).astype(int).min(axis=2) > 235).any(axis=1))[0]
+    return rows, out
+
+
+LONG = "somebody told me that every one of these long lines would have to go on two rows"
+
+
+def test_play_screen_lyrics_never_reach_the_charts_or_the_panel(test_font_path):
+    for texts in (["short one", "short two"], [LONG, "short"], ["short", LONG], [LONG, LONG]):
+        for progress in (0.0, .5, 1.0):
+            rows, _out = _inked_rows(_play_scene(texts, progress), test_font_path, 700 / 1080)
+            assert rows.min() >= 212 and rows.max() < 700
+
+
+def test_play_screen_the_last_row_being_sung_is_always_clear(test_font_path):
+    """However long the line, its last row is still fully inside when the line ends, and the next one takes its place."""
+    for texts in ([LONG, LONG], ["short", LONG], [LONG, "short"]):
+        end, _ = _inked_rows(_play_scene([texts[0]], 1.0), test_font_path, 700 / 1080)
+        full, _ = _inked_rows(_play_scene(["short"], 0.0), test_font_path, 700 / 1080)
+        assert len(end) >= .9 * len(full)
+    ending, _ = _inked_rows(_play_scene(["", LONG], 1.0), test_font_path, 700 / 1080)
+    starting, _ = _inked_rows(_play_scene([LONG, ""], 0.0), test_font_path, 700 / 1080)
+    assert abs(int(ending.min()) - int(starting.min())) <= 1             # no jump when the next line's turn comes

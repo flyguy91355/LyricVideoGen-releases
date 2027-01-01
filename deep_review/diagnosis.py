@@ -14,6 +14,7 @@ spent on it -- the different failure modes need completely different remedies, a
 - ALIGNMENT_ONLY: the lyrics are right -- Whisper hears the SAME words near an out-of-sync line's own
   placed time, just outside the gate's strict 0.5s tolerance -- so the real problem is alignment precision,
   a different, separate effort (see TODO.md's aligner experiment), out of scope here.
+- WAITING_FOR_CHORDS: held because its chords are uncertain (Render Anyway) -- nothing for a lyrics program to do.
 - WAITING_FOR_KEY: nothing is wrong with the lyrics or timing -- the song is only waiting for the owner's
   key (Set Key). Not this program's job, and never counted as a pass (the video may not even exist yet).
 - UNKNOWN: could not be determined (no lyrics_timed.json, or a gate concern with no transcript / too few
@@ -34,6 +35,7 @@ from enum import Enum
 from pathlib import Path
 
 from lyricvideo.anchors import HeardWord
+from lyricvideo.chord_doubt import chord_doubt
 from lyricvideo.key_decision import KEY_HOLD_PREFIX, key_needs_attention
 from lyricvideo.lyric_audio_match import _content, _tokens, _words_match
 from lyricvideo.models import load_song
@@ -63,6 +65,7 @@ class Category(Enum):
     LYRICS_WRONG = "lyrics_wrong"
     ALIGNMENT_ONLY = "alignment_only"
     WAITING_FOR_KEY = "waiting_for_key"
+    WAITING_FOR_CHORDS = "waiting_for_chords"
     UNKNOWN = "unknown"
 
 
@@ -146,6 +149,9 @@ def diagnose_song(work_dir: Path, needed: float | None = None) -> Diagnosis:
             concern = report.concern
         elif waiting_for_key(work_dir):
             return Diagnosis(Category.WAITING_FOR_KEY, detail="the lyrics and timing are fine; waiting for the song's key (Set Key)",
+                              sync_share=report.share if report is not None else None)
+        elif chord_doubt(work_dir):
+            return Diagnosis(Category.WAITING_FOR_CHORDS, detail="the lyrics and timing are fine; its chords are uncertain (the owner listens first)",
                               sync_share=report.share if report is not None else None)
         else:
             return Diagnosis(Category.ALREADY_PASSES, detail="no concern recorded",

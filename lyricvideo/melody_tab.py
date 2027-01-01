@@ -2,16 +2,16 @@
 played ... maybe tab like" -- "lets do it from now on"; spec 2026-12-13-melody-tab-design.md).
 
 While words are sung the strip shows the SINGER'S melody; in a stretch of LEAD_GAP seconds or more with no singing (an
-intro, a solo) it shows the LEAD GUITAR. Each part is shown only when its notes pass a check -- a wrong note on a
-teaching video is worse than none -- and a failure only leaves that part empty: the video is always made.
+intro, a solo) it shows the LEAD GUITAR. The singer is followed through every word (sung_melody.py); a break is shown
+only when it passes the lead check. A failure only leaves that part empty: the video is always made.
 
-This module holds the pure note logic (sections, one note at a time, octave slips, the checks, frets). Nothing heavy is
+This module holds the pure note logic (sections, one note at a time, the lead check, frets). Nothing heavy is
 imported at module level: `import lyricvideo.gui` must not load Basic Pitch, onnxruntime, TensorFlow or librosa."""
 from __future__ import annotations
 
 import statistics
 from pathlib import Path
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 STRINGS = [64, 59, 55, 50, 45, 40]          # high e, B, G, D, A, low E (standard tuning), as MIDI note numbers
 STRING_NAMES = ["e", "B", "G", "D", "A", "E"]
@@ -20,18 +20,6 @@ MAX_FRET = 15
 LEAD_GAP = 4.0                     # seconds without singing that make a lead (guitar) section
 SUNG_LEAD_IN = 0.15                # a sung stretch starts this long before its first word ...
 SUNG_TAIL = 0.3                    # ... and lasts this long after its last
-MIN_NOTE_SECONDS = 0.09
-OCTAVE_SLIP_SEMITONES = 10
-OCTAVE_NEIGHBOUR_SECONDS = 1.0
-
-# The melody's second opinion (pYIN, a different pitch method) must hear the same note on this share of the notes it
-# can judge. The test songs scored 91-92% (Heart of Gold, Same Old Light, 2026-12-13).
-MELODY_AGREEMENT_MIN = 0.85
-MELODY_MIN_JUDGED = 10
-MIN_VOICED_FRAMES = 3
-MIN_LINE_JUDGED = 3          # a lyric line is judged on at least this many notes
-BIG_MISS_SEMITONES = 1.5     # the two methods this far apart heard different voices (harmony, octave); nearer is
-                             # one singer sliding into a note (Wonderful Tonight's verses, 12-13)
 
 # The lead check, measured 2026-12-13 on 18 real breaks (spec, "Lead check"): 6 of 9 guitar solos shown, none of 9
 # harmonica/sax/piano breaks. All must hold.
@@ -49,6 +37,8 @@ class Note:
     midi: int
     strength: float
     part: str = "melody"           # "melody" (the singer) | "lead" (the lead guitar)
+    how: str = ""                  # a solo's note not picked: "slide" | "bend" | "legato", from the note before
+    place: tuple[int, int, int] | None = None      # where published tabs have it: string (0 = high e), fret, semitones it is bent up
 
 
 @dataclass(frozen=True)
@@ -88,92 +78,6 @@ def song_sections(word_times: list[tuple[float, float]], song_end: float, lead_g
         last = sections[-1]
         sections[-1] = Section(last.start, song_end, last.part)
     return sections
-
-
-def one_line(notes: list[Note]) -> list[Note]:
-    """One note at a time, as a melody is played: where two notes overlap the stronger one wins (the voice), or the
-    higher by more than two semitones (a lead line over chords, the usual 'skyline' rule); the earlier note is cut
-    short. Notes under MIN_NOTE_SECONDS are dropped."""
-    kept: list[Note] = []
-    for n in sorted(notes, key=lambda n: n.start):
-        if kept and n.start < kept[-1].end - 0.03:
-            prev = kept[-1]
-            if n.strength > prev.strength or n.midi > prev.midi + 2:
-                cut = Note(prev.start, n.start, prev.midi, prev.strength, prev.part)
-                kept[-1] = cut
-                if cut.end - cut.start < 0.08:
-                    kept.pop()
-                kept.append(n)
-            continue
-        kept.append(n)
-    return [n for n in kept if n.end - n.start >= MIN_NOTE_SECONDS]
-
-
-def fix_octave_jumps(notes: list[Note]) -> list[Note]:
-    """A note heard an octave off (the commonest mistake of note-finding) shows as a sudden far jump and straight back.
-    A note OCTAVE_SLIP_SEMITONES or more away from BOTH its neighbours, in the same direction, each within
-    OCTAVE_NEIGHBOUR_SECONDS, is moved an octave toward them. A leap that stays (the next note is up there too) is real."""
-    notes = sorted(notes, key=lambda n: n.start)
-    fixed = list(notes)
-    for i in range(1, len(notes) - 1):
-        prev, n, nxt = notes[i - 1], notes[i], notes[i + 1]
-        if n.start - prev.end > OCTAVE_NEIGHBOUR_SECONDS or nxt.start - n.end > OCTAVE_NEIGHBOUR_SECONDS:
-            continue
-        up, down = n.midi - prev.midi, n.midi - nxt.midi
-        if up >= OCTAVE_SLIP_SEMITONES and down >= OCTAVE_SLIP_SEMITONES:
-            fixed[i] = Note(n.start, n.end, n.midi - 12, n.strength, n.part)
-        elif up <= -OCTAVE_SLIP_SEMITONES and down <= -OCTAVE_SLIP_SEMITONES:
-            fixed[i] = Note(n.start, n.end, n.midi + 12, n.strength, n.part)
-    return fixed
-
-
-def _heard_pitches(notes: list[Note], times, midi_f0) -> list[float | None]:
-    """Per note: the second opinion's median pitch over it (MIDI), or None when it can't judge (fewer than
-    MIN_VOICED_FRAMES voiced frames). `times`/`midi_f0` are its frame times and pitches in MIDI (NaN: nothing voiced)."""
-    import numpy as np
-
-    times = np.asarray(times, dtype=float)
-    midi_f0 = np.asarray(midi_f0, dtype=float)
-    voiced = ~np.isnan(midi_f0)
-    heard: list[float | None] = []
-    for n in notes:
-        sel = (times >= n.start) & (times < n.end) & voiced
-        heard.append(float(np.median(midi_f0[sel])) if int(sel.sum()) >= MIN_VOICED_FRAMES else None)
-    return heard
-
-
-def melody_verdicts(notes: list[Note], times, midi_f0) -> list[bool | None]:
-    """Per note: does the second opinion hear the same note (True/False), or None when it can't judge."""
-    return [None if h is None else int(round(h)) == n.midi for n, h in zip(notes, _heard_pitches(notes, times, midi_f0))]
-
-
-def melody_agreement(notes: list[Note], times, midi_f0) -> tuple[float, int]:
-    """(share of judged notes the second opinion hears as the same note, number judged)."""
-    judged = [v for v in melody_verdicts(notes, times, midi_f0) if v is not None]
-    return (sum(judged) / len(judged) if judged else 0.0), len(judged)
-
-
-def checked_melody(notes: list[Note], lines, times, midi_f0) -> list[Note]:
-    """The melody notes to show. Line by line: a lyric line is shown only when the second opinion agrees on at least
-    MELODY_AGREEMENT_MIN of at least MIN_LINE_JUDGED judged notes in it are within BIG_MISS_SEMITONES of what the second
-    opinion hears, and then only the notes it hears as the same note. Backing singers on some lines put two melodies in
-    the voice track and the two methods follow different ones (Wonderful Tonight's refrains, 12-13): those lines are
-    left out, the rest of the song still shown. A slide into a note (under BIG_MISS_SEMITONES apart) is the same voice:
-    that note is left out, never its line. Fewer than MELODY_MIN_JUDGED notes in all: none."""
-    windows = [(line.start_time - SUNG_LEAD_IN, line.end_time + SUNG_TAIL) for line in lines
-               if line.words and line.start_time is not None and line.end_time is not None]
-    by_line: dict[int, list[tuple[Note, float | None]]] = {}
-    for n, heard in zip(notes, _heard_pitches(notes, times, midi_f0)):
-        i = next((k for k, (a, b) in enumerate(windows) if a <= n.start < b), None)
-        if i is not None:
-            by_line.setdefault(i, []).append((n, heard))
-    shown: list[Note] = []
-    for i in sorted(by_line):
-        judged = [(n, h) for n, h in by_line[i] if h is not None]
-        same_voice = [(n, h) for n, h in judged if abs(h - n.midi) < BIG_MISS_SEMITONES]
-        if len(judged) >= MIN_LINE_JUDGED and len(same_voice) / len(judged) >= MELODY_AGREEMENT_MIN:
-            shown += [n for n, h in same_voice if int(round(h)) == n.midi]
-    return shown if len(shown) >= MELODY_MIN_JUDGED else []
 
 
 def strum_share(notes: list[Note]) -> float:
@@ -275,8 +179,7 @@ def place_on_neck(midis: list[int], capo: int = 0) -> list[tuple[int, int]]:
 # ---- a song's tab: found once, kept in the song folder ----
 
 MELODY_TAB_FILE = "melody_tab.json"
-MELODY_TAB_VERSION = 3   # 3: a slide no longer hides its line (12-13)
-VOCAL_HZ = (80.0, 1000.0)
+MELODY_TAB_VERSION = 6   # 6: a record off concert pitch is heard in tune (12-29)
 GUITAR_HZ = (150.0, 1400.0)        # a lead guitar lives above the low rhythm strings
 
 
@@ -284,23 +187,22 @@ GUITAR_HZ = (150.0, 1400.0)        # a lead guitar lives above the low rhythm st
 class MelodyTab:
     sections: list[Section]
     notes: list[Note]                      # every note that passed its check, by start time
-    melody_agreement: float | None         # the second opinion's share (None: no sung sections)
     lead_shown: int                        # breaks shown as LEAD GUITAR
     lead_empty: int                        # breaks left empty by the lead check
 
     def to_json(self) -> dict:
         return {
             "sections": [[round(s.start, 3), round(s.end, 3), s.part] for s in self.sections],
-            "notes": [[round(n.start, 3), round(n.end, 3), n.midi, round(n.strength, 3), n.part] for n in self.notes],
-            "melody_agreement": self.melody_agreement, "lead_shown": self.lead_shown, "lead_empty": self.lead_empty,
+            "notes": [[round(n.start, 3), round(n.end, 3), n.midi, round(n.strength, 3), n.part, n.how] for n in self.notes],
+            "lead_shown": self.lead_shown, "lead_empty": self.lead_empty,
         }
 
     @classmethod
     def from_json(cls, data: dict) -> "MelodyTab":
         return cls(
             sections=[Section(float(a), float(b), str(p)) for a, b, p in data["sections"]],
-            notes=[Note(float(a), float(b), int(m), float(s), str(p)) for a, b, m, s, p in data["notes"]],
-            melody_agreement=data.get("melody_agreement"), lead_shown=int(data.get("lead_shown", 0)),
+            notes=[Note(float(a), float(b), int(m), float(s), str(p), *map(str, how)) for a, b, m, s, p, *how in data["notes"]],
+            lead_shown=int(data.get("lead_shown", 0)),
             lead_empty=int(data.get("lead_empty", 0)),
         )
 
@@ -311,61 +213,67 @@ def sung_word_times(lines) -> list[tuple[float, float]]:
 
 
 def build_melody_tab(lines, vocals_path: Path, audio_path: Path, tmp_parent: Path, *, song_end: float | None = None,
-                     notes_in=None, pitch_track=None, separate_breaks=None) -> MelodyTab:
-    """Finds and checks the song's notes: the singer's melody in the sung sections (only the lines and notes the second
-    opinion agrees on, checked_melody), and the lead guitar in each break that passes the lead check. The heavy parts are
-    parameters so tests can stand in for them; the defaults are Basic Pitch, pYIN and Demucs' 6-stem model."""
+                     notes_in=None, listen=None, separate_breaks=None, hear_solo=None) -> MelodyTab:
+    """Finds and checks the song's notes: the singer's melody through every sung word (sung_melody.follow_melody), and
+    the lead guitar in each break that passes the lead check (solo_line.follow_solo). The heavy parts are parameters so tests can stand in for
+    them; the defaults are Basic Pitch, pYIN and Demucs' 6-stem model."""
     import tempfile
 
+    from . import solo_line
+    from .in_tune import cents_off, in_tune
+    from .sung_melody import follow_melody, voice_frames
+
     notes_in = notes_in or basic_pitch_notes
-    pitch_track = pitch_track or pyin_track
+    listen = listen or voice_frames
+    hear_solo = hear_solo or solo_line.hear_solo
     separate_breaks = separate_breaks or separate_breaks_with_demucs
     if song_end is None:
         import soundfile
         song_end = float(soundfile.info(str(vocals_path)).duration)
     sections = song_sections(sung_word_times(lines), song_end)
 
-    def part_at(t: float) -> str | None:
-        for s in sections:
-            if s.start <= t < s.end:
-                return s.part
-        return None
-
     notes: list[Note] = []
-    agreement = None
     if any(s.part == "melody" for s in sections):
-        sung = [n for n in notes_in(vocals_path, *VOCAL_HZ) if part_at(n.start) == "melody"]
-        melody = fix_octave_jumps(one_line([Note(n.start, n.end, n.midi, n.strength, "melody") for n in sung]))
-        times, midi_f0 = pitch_track(vocals_path)
-        agreement, _judged = melody_agreement(melody, times, midi_f0)
-        notes += checked_melody(melody, lines, times, midi_f0)
+        notes += [Note(*found, "melody") for found in follow_melody(lines, listen(vocals_path))]
     shown = empty = 0
     breaks = [s for s in sections if s.part == "lead"]
     if breaks:
         with tempfile.TemporaryDirectory(prefix=".melody_tab_", dir=tmp_parent) as tmp:
-            for section, guitar_wav, stem_rms in separate_breaks(audio_path, breaks, Path(tmp)):
-                raw = [Note(section.start + n.start, min(section.start + n.end, section.end), n.midi, n.strength, "lead")
-                       for n in notes_in(guitar_wav, *GUITAR_HZ)]
+            music = Path(vocals_path).with_name("no_vocals.wav")             # the whole song says how it is tuned
+            off = cents_off(music) if music.exists() else None
+            for i, (section, guitar_wav, stem_rms) in enumerate(separate_breaks(audio_path, breaks, Path(tmp))):
+                if off is None:
+                    off = cents_off(guitar_wav) if Path(guitar_wav).exists() else 0.0
+                tuned = in_tune(guitar_wav, Path(tmp) / f"in_tune_{i}.wav", off)
+                guitar_wav = tuned.wav
+                raw = [Note(n.start, n.end, n.midi, n.strength, "lead") for n in notes_in(guitar_wav, *GUITAR_HZ)]
                 if lead_section_passes(raw, stem_rms):
-                    notes += trim_to_lead_range(one_line(raw))
+                    solo = map(tuned.back, trim_to_lead_range(solo_line.follow_solo(raw, hear_solo(guitar_wav))))
+                    notes += [replace(n, start=section.start + n.start, end=min(section.start + n.end, section.end))
+                              for n in solo]
                     shown += 1
                 else:
                     empty += 1
     notes.sort(key=lambda n: n.start)
-    return MelodyTab(sections=sections, notes=notes, melody_agreement=agreement, lead_shown=shown, lead_empty=empty)
+    return MelodyTab(sections=sections, notes=notes, lead_shown=shown, lead_empty=empty)
 
 
 def tab_fingerprint(vocals_path: Path, audio_path: Path, lines) -> dict:
-    """What the saved tab was made from: a changed stem, audio copy or word timing makes it again."""
+    """What the saved tab was made from: a changed stem, audio copy or word timing makes it again. The stem counts by its size
+    alone: it is removed after the video and made again from the same audio (stems.py)."""
     import hashlib
 
-    def stamp(p: Path) -> list[int]:
-        st = Path(p).stat()
-        return [st.st_size, st.st_mtime_ns]
-
     words = ";".join(f"{a:.3f},{b:.3f}" for a, b in sung_word_times(lines))
-    return {"version": MELODY_TAB_VERSION, "vocals": stamp(vocals_path), "audio": stamp(audio_path),
-            "words": hashlib.sha1(words.encode()).hexdigest()}
+    audio = Path(audio_path).stat()
+    return {"version": MELODY_TAB_VERSION, "vocals": [Path(vocals_path).stat().st_size] if Path(vocals_path).exists() else None,
+            "audio": [audio.st_size, audio.st_mtime_ns], "words": hashlib.sha1(words.encode()).hexdigest()}
+
+
+def _made_from_the_same(saved: dict, now: dict) -> bool:
+    """A tab saved before 2026-12-31 has the stem's time beside its size; a removed stem has nothing to compare."""
+    if {**saved, "vocals": None} != {**now, "vocals": None}:
+        return False
+    return now["vocals"] is None or (saved.get("vocals") or [])[:1] == now["vocals"]
 
 
 def melody_tab_for_render(work_dir: Path, lines, audio_name: str, *, build=None) -> MelodyTab | None:
@@ -376,6 +284,7 @@ def melody_tab_for_render(work_dir: Path, lines, audio_name: str, *, build=None)
     import sys
 
     from .models import atomic_write_text, original_song_dir
+    from .stems import stem_for
 
     build = build or build_melody_tab
     try:
@@ -384,20 +293,21 @@ def melody_tab_for_render(work_dir: Path, lines, audio_name: str, *, build=None)
         audio = song_dir / audio_name
         if not audio.exists():
             audio = Path(work_dir) / audio_name
-        if not vocals.exists() or not audio.exists():
-            missing = vocals if not vocals.exists() else audio
-            print(f"WARNING: no melody tab for this video: {missing} is missing.", file=sys.stderr)
+        if not audio.exists():
+            print(f"WARNING: no melody tab for this video: {audio} is missing.", file=sys.stderr)
             return None
         fingerprint = tab_fingerprint(vocals, audio, lines)
         saved_path = song_dir / MELODY_TAB_FILE
         try:
             saved = json.loads(saved_path.read_text(encoding="utf-8"))
-            if saved.get("fingerprint") == fingerprint:
+            if _made_from_the_same(saved["fingerprint"], fingerprint):
                 return MelodyTab.from_json(saved["tab"])
         except FileNotFoundError:
             pass
         except Exception as e:             # a damaged file is simply made again
             print(f"NOTE: {saved_path} could not be read ({type(e).__name__}); finding the notes again.", file=sys.stderr)
+        vocals = stem_for(song_dir, audio, "vocals.wav")
+        fingerprint = tab_fingerprint(vocals, audio, lines)
         tab = build(lines, vocals, audio, song_dir)
         atomic_write_text(saved_path, json.dumps({"fingerprint": fingerprint, "tab": tab.to_json()}))
         return tab
@@ -425,15 +335,30 @@ def _load_basic_pitch():
     return Model, predict, build_icassp_2022_model_path(FilenameSuffix.onnx)
 
 
-def basic_pitch_notes(wav: Path, lo_hz: float, hi_hz: float) -> list[Note]:
-    """Every note Spotify's Basic Pitch (Apache-2.0) hears in `wav` between lo_hz and hi_hz, its ONNX model on the CPU,
-    with the settings the owner's test clips used (2026-12-13)."""
+def _basic_pitch_model():
     global _BASIC_PITCH_MODEL
     Model, predict, model_path = _load_basic_pitch()
     if _BASIC_PITCH_MODEL is None:
         _BASIC_PITCH_MODEL = Model(model_path)
+    return _BASIC_PITCH_MODEL, predict
+
+
+def basic_pitch_frames(wav: Path):
+    """(frame times, frames x 88 note strengths from A0, frames x 264 finer strengths, three bins a note)."""
+    model, _predict = _basic_pitch_model()
+    from basic_pitch.inference import run_inference
+    from basic_pitch.note_creation import model_frames_to_time
+
+    out = run_inference(str(wav), model)
+    return model_frames_to_time(len(out["note"])), out["note"], out["contour"]
+
+
+def basic_pitch_notes(wav: Path, lo_hz: float, hi_hz: float) -> list[Note]:
+    """Every note Spotify's Basic Pitch (Apache-2.0) hears in `wav` between lo_hz and hi_hz, its ONNX model on the CPU,
+    with the settings the owner's test clips used (2026-12-13)."""
+    model, predict = _basic_pitch_model()
     _out, _midi, events = predict(
-        str(wav), _BASIC_PITCH_MODEL, onset_threshold=0.5, frame_threshold=0.3, minimum_note_length=90,
+        str(wav), model, onset_threshold=0.5, frame_threshold=0.3, minimum_note_length=90,
         minimum_frequency=lo_hz, maximum_frequency=hi_hz, melodia_trick=True,
     )
     return sorted((Note(float(s), float(e), int(p), float(a)) for s, e, p, a, _bends in events), key=lambda n: n.start)
@@ -441,7 +366,7 @@ def basic_pitch_notes(wav: Path, lo_hz: float, hi_hz: float) -> list[Note]:
 
 def pyin_track(wav: Path):
     """(frame times, pitch in MIDI with NaN where nothing is voiced) from librosa's pYIN -- a different pitch method
-    from Basic Pitch, used as the melody's second opinion."""
+    from Basic Pitch, the melody's other evidence."""
     import librosa
     import numpy as np
 
@@ -491,12 +416,21 @@ def separate_breaks_with_demucs(audio_path: Path, sections: list[Section], tmp_d
 
 
 def tab_notes(tab: MelodyTab, capo: int = 0):
-    """The tab's notes as the strip draws them: each part placed on the neck as one run (frets counted from `capo`)."""
+    """The tab's notes as the strip draws them: each part placed on the neck as one run (frets counted from `capo`). A
+    note slid, bent or hammered to knows where it came from; a bent one keeps the fret the finger is on."""
+    from .solo_line import place_solo
     from .tab_strip import TabNote
 
     placed = {}
-    for part in ("melody", "lead"):
-        notes = [n for n in tab.notes if n.part == part]
-        for n, (string, fret) in zip(notes, place_on_neck([n.midi for n in notes], capo)):
-            placed[id(n)] = TabNote(n.start, n.end, string, fret, part)
+    melody = [n for n in tab.notes if n.part == "melody"]
+    for n, (string, fret) in zip(melody, place_on_neck([n.midi for n in melody], capo)):
+        placed[id(n)] = TabNote(n.start, n.end, string, fret, "melody")
+    before = None
+    solo = [n for n in tab.notes if n.part == "lead"]
+    for n, (string, fret) in zip(solo, place_solo(solo, capo)):
+        note = TabNote(n.start, n.end, string, fret, "lead")
+        if n.how and before is not None and before.string == string and before.fret != fret:
+            bend = fret - before.fret if n.how == "bend" else 0
+            note = replace(note, how=n.how, from_start=before.start, bend=bend, fret=before.fret if bend else fret)
+        placed[id(n)] = before = note
     return [placed[id(n)] for n in tab.notes]

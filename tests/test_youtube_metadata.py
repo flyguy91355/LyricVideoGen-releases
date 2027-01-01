@@ -608,3 +608,10 @@ def test_a_translation_that_only_repeats_the_english_is_left_off():
         reply, _is_error, _needs_owner = draft_comment_reply(client, "ótimo vídeo!", "My Song")
 
         assert reply == "Glad you liked it!", translation
+
+
+def test_a_description_is_told_to_name_nothing_nobody_checks():
+    """Live, 2026-12-29: "their 1970 album Cosswamp Evil Clearwater Revival Country"."""
+    client = _FakeAnthropicClient("DESCRIPTION: A song.\nTAGS: a")
+    generate_video_metadata(client, "Who'll Stop The Rain", artist="Creedence Clearwater Revival", full_lyrics="x", bass=True)
+    assert "Never name an album" in client.messages.last_kwargs["messages"][0]["content"]

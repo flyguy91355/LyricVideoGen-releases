@@ -27,6 +27,12 @@ from lyricvideo.pipeline import (
 from lyricvideo.settings import Settings
 
 
+@pytest.fixture(autouse=True)
+def _tabs_fit(monkeypatch):
+    """These songs have their printed tabs (song_tabs.py); the test about a song without them says so itself."""
+    monkeypatch.setattr("lyricvideo.pipeline.settle_from_tabs", lambda *a, **k: "")
+
+
 def _patch_common(monkeypatch, tmp_path):
     """Shared stubs for every run_pipeline test below: no real Demucs, alignment,
     Claude, or Replicate calls -- exercising the stage wiring, not the ported
@@ -896,8 +902,9 @@ def test_run_pipeline_no_settings_argument_uses_all_defaults(tmp_path, monkeypat
     exceptions -- neither is derived from Settings (chord_legend_labels comes from
     the song's own chord_track; capo is run_pipeline's own direct argument, added
     2026-09-23 for the EASY CHORD capo-conversion feature), so both are always
-    passed regardless of whether settings is None. So is melody_tab (the song's own notes, 2026-12-13; None here: tests
-    never find real notes)."""
+    passed regardless of whether settings is None. So is melody_tab and guitar_part (its own notes; None here: tests
+    never find real notes) and song_time (its bars)."""
+    from lyricvideo.time_signature import SongTime
     _patch_common(monkeypatch, tmp_path)
     captured = {}
 
@@ -916,7 +923,7 @@ def test_run_pipeline_no_settings_argument_uses_all_defaults(tmp_path, monkeypat
 
     assert captured["detect_chords_kwargs"] == {}
     assert captured["assemble_video_kwargs"] == {
-        "chord_legend_labels": ["C"], "capo": None, "key_label": None, "melody_tab": None,
+        "chord_legend_labels": ["C"], "capo": None, "key_label": None, "melody_tab": None, "guitar_part": None, "bass_part": None, "song_time": SongTime(), "tuning": None,
     }
 
 
@@ -939,6 +946,23 @@ def test_run_pipeline_settings_reach_detect_chords(tmp_path, monkeypatch):
         "snap_chords_to_key": False, "prefer_flats": False,
         "include_seventh_chords": True, "min_chord_seconds": 1.0,
     }
+
+
+def test_a_new_song_without_its_tabs_waits_before_its_pictures(tmp_path, monkeypatch):
+    """Owner, 2027-01-01 ("Build it"): a song that doesn't have enough is held and says what is missing; Render Anyway goes on."""
+    from lyricvideo.pipeline import HELD_MARKER, HeldBeforeVideo
+
+    _patch_common(monkeypatch, tmp_path)
+    monkeypatch.setattr("lyricvideo.pipeline.settle_from_tabs", lambda *a, **k: "there is no folder of printed tabs for Song - Band")
+    monkeypatch.setattr("lyricvideo.pipeline._checked_song_images", lambda *a, **k: pictures.append(a))
+    pictures, work_dir = [], tmp_path / "work"
+    with pytest.raises(HeldBeforeVideo) as held:
+        run_pipeline(Path("audio.mp3"), work_dir, settings=Settings())
+    assert held.value.concern.startswith("Tabs check: there is no folder") and "Render Anyway" in held.value.concern
+    assert (work_dir / HELD_MARKER).exists() and not pictures
+    run_pipeline(Path("audio.mp3"), work_dir, settings=Settings(), start_stage="images", end_stage="images")
+    run_pipeline(Path("audio.mp3"), tmp_path / "other", settings=Settings(hold_without_tabs=False), end_stage="images")
+    assert len(pictures) == 2
 
 
 def test_run_pipeline_settings_reach_assemble_video(tmp_path, monkeypatch):
@@ -2425,7 +2449,7 @@ def test_the_render_leaves_the_melody_tab_out_when_it_is_turned_off(tmp_path, mo
     run_pipeline(Path("audio.mp3"), work_dir)
     _tab, asked, given = _spy_on_the_melody_tab(monkeypatch)
 
-    run_pipeline(Path("audio.mp3"), work_dir, start_stage="render", settings=Settings(show_melody_tab=False))
+    run_pipeline(Path("audio.mp3"), work_dir, start_stage="render", settings=Settings(show_play_screen=False, show_melody_tab=False))
 
     assert asked == [] and given == [None]
 
@@ -2445,3 +2469,66 @@ def test_an_easy_version_gets_the_melody_tab_when_it_is_on(tmp_path, monkeypatch
     run_pipeline(Path("audio.mp3"), easy_dir, start_stage="render", settings=Settings(), capo=2)
 
     assert asked == [(easy_dir, "audio.mp3")] and given == [tab]
+
+
+def test_the_play_screen_only_listens_for_the_rows_it_shows(tmp_path, monkeypatch):
+    _patch_common(monkeypatch, tmp_path)
+    work_dir = tmp_path / "work"
+    run_pipeline(Path("audio.mp3"), work_dir)
+    _tab, melody, _given = _spy_on_the_melody_tab(monkeypatch)
+    guitar, bass = [], []
+    monkeypatch.setattr("lyricvideo.pipeline.guitar_part_for_render", lambda *a: guitar.append(a))
+    monkeypatch.setattr("lyricvideo.pipeline.bass_part_for_render", lambda *a: bass.append(a))
+
+    def asked(**boxes):
+        melody.clear(), guitar.clear(), bass.clear()
+        off = dict(show_guitar_tab=False, show_strum_pattern=False)
+        run_pipeline(Path("audio.mp3"), work_dir, start_stage="render", settings=Settings(**{**off, **boxes}))
+        return bool(melody), bool(guitar), bool(bass)
+
+    assert asked() == (False, False, False)
+    assert asked(show_guitar_tab=True) == (True, True, False)           # its solos come from the melody finder
+    assert asked(show_strum_pattern=True) == (False, True, False)
+    assert asked(show_bass_tab=True) == (False, False, True)
+    assert asked(show_melody_row=True) == (True, False, False)
+    assert asked(show_play_screen=False) == (True, False, False)        # the old screen: its own box
+
+
+def _spy_on_the_song_time(monkeypatch):
+    from lyricvideo.time_signature import SongTime
+
+    asked, given = [], []
+    monkeypatch.setattr("lyricvideo.pipeline.melody_tab_for_render", lambda *a: None)
+    monkeypatch.setattr("lyricvideo.pipeline.song_time_for_render",
+                        lambda work_dir, audio_name, client: asked.append((Path(work_dir), audio_name)) or SongTime(signature="4/4"))
+    monkeypatch.setattr("lyricvideo.pipeline.assemble_video",
+                        lambda *a, **k: given.append((k.get("show_play_screen"), k["song_time"])))
+    return asked, given
+
+
+def test_the_render_finds_the_bars_for_the_play_screen_only(tmp_path, monkeypatch):
+    from lyricvideo.time_signature import SongTime
+
+    _patch_common(monkeypatch, tmp_path)
+    work_dir = tmp_path / "work"
+    run_pipeline(Path("audio.mp3"), work_dir)
+    asked, given = _spy_on_the_song_time(monkeypatch)
+
+    run_pipeline(Path("audio.mp3"), work_dir, start_stage="render", settings=Settings())
+    run_pipeline(Path("audio.mp3"), work_dir, start_stage="render", settings=Settings(show_play_screen=False))
+
+    assert asked == [(work_dir, "audio.mp3")]
+    assert given == [(True, SongTime(signature="4/4")), (False, SongTime())]
+
+
+# Red House, 2026-12-29: its capo video was remade with the right chords, its thumbnail kept fourteen wrong ones
+def test_a_remade_capo_version_gets_its_thumbnail_with_the_owners_settings(tmp_path, monkeypatch):
+    from lyricvideo import pipeline
+
+    _patch_common(monkeypatch, tmp_path)
+    work_dir = tmp_path / "work" / "bridge"
+    _write_original_song_for_capo(work_dir, key="Eb major", title="Bridge")
+    asked = []
+    monkeypatch.setattr(pipeline, "_make_thumbnail_after_render", lambda folder, settings: asked.append((folder.name, settings.thumbnail_show_chords)))
+    build_capo_variant(work_dir, audio_path_override=tmp_path / "a.m4a", settings=Settings(thumbnail_show_chords=False))
+    assert asked == [("easychords", False)]

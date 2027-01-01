@@ -55,10 +55,15 @@ _RAISED_CENTER_FRAC = 0.42
 # With the guitar neck above a slimmer strip (guitar_neck.py; owner, 2026-12-17) the chord bar is shorter still and the
 # lyrics a little higher. Not higher than 0.415h: a line's chord names then went under a 2-row chord chart (La Isla
 # Bonita, 13 chords); a shorter bar (from 0.575h) squeezed NEXT's "in 0.3s" into its chord name.
-# Every `tab_strip` argument below is False (no strip), True (the strip) or WITH_NECK (strip + neck).
+# Every `tab_strip` argument below is False (no strip), True (the strip), WITH_NECK (strip + neck) or, on the
+# play-along screen, a float: the fraction of the frame's height where its panel begins (PlayScreen.top_frac).
 WITH_NECK = "neck"
 NECK_CHORD_BOX_FRAC = (0.565, 0.725)
 NECK_CENTER_FRAC = 0.415
+# The play-along screen (play_screen.py; owner, 2026-12-26) replaces the bar, strip and neck with one panel along the bottom;
+# its lyrics stay between the row of chord charts (chord_cards.py) and that panel.
+PLAY_LYRICS_TOP_FRAC = 212 / 1080
+_PLAY_FADE = 24                    # 1080p pixels over which a row leaving that space at the top fades out; the panel's edge ends it below
 
 PANEL_ALPHA_DEFAULT = 150
 BOX_FILL = (30, 41, 59, 235)       # NOW/NEXT/lane box fill (not owner-configurable)
@@ -357,7 +362,7 @@ def draw_scene(
     font_size: int = 48,
     text_color: tuple[int, int, int] = CURRENT_LINE_UNSUNG_COLOR,
     frame_size: tuple[int, int] = FRAME_SIZE,
-    tab_strip: bool | str = False,
+    tab_strip: bool | str | float = False,
     lyric_chords: bool = False,
     lyric_chord_color: tuple[int, int, int] = LYRIC_CHORD_COLOR,
 ) -> Image.Image:
@@ -371,6 +376,8 @@ def draw_scene(
         chord_ascent, chord_descent = chord_font.getmetrics()
         band = chord_ascent + chord_descent + _LYRIC_CHORD_GAP
 
+    if isinstance(tab_strip, float):
+        return _draw_play_lyrics(frame, scene, font, chord_font, band, text_color, lyric_chord_color, tab_strip)
     center_y = content_center_y(frame_size, tab_strip)
     ascent, descent = font.getmetrics()
     single_row_height = ascent + descent
@@ -401,12 +408,42 @@ def draw_scene(
     return frame
 
 
+def _draw_play_lyrics(frame, scene, font, chord_font, band, text_color, chord_color, panel_top: float) -> Image.Image:
+    """The two lines of the play-along screen, each placed by its FIRST row: the current line starts at one fixed place and
+    rises by its own height as it is sung, so the next arrives exactly there, and a long line's last row is always clear of
+    the charts when it is sung. What leaves the space above or below has been sung, or is not due yet, and fades."""
+    (w, h), draw = frame.size, ImageDraw.Draw(frame)
+    top, bottom = h * PLAY_LYRICS_TOP_FRAC, h * panel_top
+    text_height, max_width = sum(font.getmetrics()), w * _MAX_LINE_WIDTH_FRAC
+    one, pad = band + text_height, _LINE_SPACING_PAD * h / 1080
+    rest = top + one + pad + max(0.0, bottom - top - 3 * one - 2 * pad) / 2
+    lines = {sl.distance_from_current: sl for sl in scene.lines}
+    heights = {i: _rows_and_block_height(sl.words, draw, font, max_width, band)[1] for i, sl in lines.items()}
+    current = heights.get(0) or one
+    y = rest - scene.scroll_progress * (current + pad)
+    places = {0: y, 1: y + current + pad}
+    behind = frame.copy()
+    for i, sl in lines.items():
+        if i in places:
+            _draw_line_words(draw, places[i] + (heights[i] - text_height) / 2, sl, font, sl.is_current, text_color, w,
+                             chord_font=chord_font, chord_color=chord_color)
+    return Image.composite(frame, behind, _play_lyrics_mask((w, h), round(top), round(bottom), round(_PLAY_FADE * h / 1080)))
+
+
+@lru_cache(maxsize=4)
+def _play_lyrics_mask(size: tuple[int, int], top: int, bottom: int, fade: int) -> Image.Image:
+    column = Image.new("L", (1, size[1]), 0)
+    for y in range(max(0, top), min(size[1], bottom)):
+        column.putpixel((0, y), round(255 * min(1.0, (y - top + 1) / fade, (bottom - y) * 0.6 / fade)))     # a line still coming up fades in, never looks cut
+    return column.resize(size, Image.NEAREST)
+
+
 def _display_chord_label(label: str) -> str:
     return "N.C." if label == "N" else label
 
 
 def compute_chord_bar_layout(
-    frame_size: tuple[int, int], tab_strip: bool | str = False,
+    frame_size: tuple[int, int], tab_strip: bool | str | float = False,
 ) -> dict[str, tuple[int, int, int, int]]:
     """Chord-bar box geometry (chord_box/now_box/next_box/lane_box/badge_xy) for any
     frame_size, landscape-only (this program always renders landscape). At the
@@ -414,8 +451,9 @@ def compute_chord_bar_layout(
     `tab_strip`: the raised, shorter bar drawn above the melody tab strip; WITH_NECK: shorter still, above the neck."""
     w, h = frame_size
     margin, pad = _CHORD_BAR_MARGIN, _CHORD_BAR_PAD
-    top, bottom = (NECK_CHORD_BOX_FRAC if tab_strip == WITH_NECK else _RAISED_CHORD_BOX_FRAC if tab_strip
-                   else _CHORD_BOX_FRAC)
+    top, bottom = ((tab_strip, 1.0) if isinstance(tab_strip, float)
+                   else NECK_CHORD_BOX_FRAC if tab_strip == WITH_NECK
+                   else _RAISED_CHORD_BOX_FRAC if tab_strip else _CHORD_BOX_FRAC)
     chord_box = (margin, int(h * top), w - margin, int(h * bottom))
     inner_h = chord_box[3] - chord_box[1] - 2 * pad
     now_box = (
@@ -436,7 +474,7 @@ def compute_chord_bar_layout(
 
 
 def chord_bar_layout(
-    frame_size: tuple[int, int], tab_strip: bool | str = False,
+    frame_size: tuple[int, int], tab_strip: bool | str | float = False,
 ) -> dict[str, tuple[int, int, int, int]]:
     """The chord bar's boxes as drawn: the precomputed default at FRAME_SIZE without the strip, else computed."""
     if frame_size == FRAME_SIZE and not tab_strip:
@@ -444,8 +482,10 @@ def chord_bar_layout(
     return compute_chord_bar_layout(frame_size, tab_strip)
 
 
-def content_center_y(frame_size: tuple[int, int], tab_strip: bool | str = False) -> int:
+def content_center_y(frame_size: tuple[int, int], tab_strip: bool | str | float = False) -> int:
     """Where the lyrics, the count-in box and the support note centre: the middle, or higher above the tab strip."""
+    if isinstance(tab_strip, float):
+        return int(frame_size[1] * (PLAY_LYRICS_TOP_FRAC + tab_strip) / 2)
     if tab_strip == WITH_NECK:
         return int(frame_size[1] * NECK_CENTER_FRAC)
     return int(frame_size[1] * _RAISED_CENTER_FRAC) if tab_strip else frame_size[1] // 2
@@ -502,7 +542,7 @@ def draw_chord_bar(
     show_key_bpm: bool = True,
     timeline_window_sec: float = TIMELINE_WINDOW_SECONDS,
     key_label: str | None = None,
-    tab_strip: bool | str = False,
+    tab_strip: bool | str | float = False,
 ) -> Image.Image:
     """Composites the NOW/NEXT/timeline chord bar and the Key/BPM badge onto
     `frame`, ported from LyricChord's FrameComposer._draw_chords + its header
@@ -647,7 +687,7 @@ def draw_countdown(
     *,
     frame_size: tuple[int, int] = FRAME_SIZE,
     accent_color: tuple[int, int, int] = ACCENT_COLOR,
-    tab_strip: bool | str = False,
+    tab_strip: bool | str | float = False,
 ) -> Image.Image:
     """Composites a small rounded countdown-number panel centered on `frame`
     -- same BOX_FILL/rounded-rectangle/accent-color language as the chord
@@ -848,7 +888,7 @@ def draw_support_note(
     accent_color: tuple[int, int, int] = ACCENT_COLOR,
     panel_color: tuple[int, int, int] = (11, 18, 32),
     scale: float = 1.0,
-    tab_strip: bool | str = False,
+    tab_strip: bool | str | float = False,
 ) -> Image.Image:
     """The big support note: `place` "start" = just under the count-in box (shrunk to fit above the chord bar), "end" =
     centered. `text` blank or `alpha` 0 -> `frame` untouched. Copy-on-write like every draw_* here."""
@@ -863,7 +903,7 @@ def draw_support_note(
 
 
 def _support_note_card(text: str, subtext: str, font_path: str, frame_size: tuple[int, int], scale: float, place: str,
-                       tab_strip: bool | str = False):
+                       tab_strip: bool | str | float = False):
     """(fonts, sizes, card box) for the note: the 1080p sizes scaled to the frame and Settings, then shrunk until
     the card fits -- at the start between the count-in box and the chord bar, at the end above the chord bar."""
     w, h = frame_size
@@ -900,7 +940,7 @@ def _support_note_card(text: str, subtext: str, font_path: str, frame_size: tupl
 def _support_note_patch(
     text: str, subtext: str, font_path: str, canvas_size: tuple[int, int], frame_size: tuple[int, int],
     accent_color: tuple[int, int, int], panel_color: tuple[int, int, int], scale: float, place: str, alpha_q: int,
-    tab_strip: bool | str = False,
+    tab_strip: bool | str | float = False,
 ) -> tuple[Image.Image, tuple[int, int]] | None:
     font, sub_font, pad_x, pad_y, gap, box1, box2, card = _support_note_card(
         text, subtext, font_path, frame_size, scale, place, tab_strip,
