@@ -57,6 +57,7 @@ lyricvideo/bass_video.py
 lyricvideo/batch.py
 lyricvideo/beat_grid.py
 lyricvideo/blues_form.py
+lyricvideo/by_ear.py
 lyricvideo/chord_cards.py
 lyricvideo/chord_decide.py
 lyricvideo/chord_diagram.py
@@ -201,6 +202,7 @@ tests/test_bass_video.py
 tests/test_batch.py
 tests/test_beat_grid.py
 tests/test_blues_form.py
+tests/test_by_ear.py
 tests/test_chord_cards.py
 tests/test_chord_decide.py
 tests/test_chord_diagram.py

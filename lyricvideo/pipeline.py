@@ -28,8 +28,9 @@ from .band_parts import bass_part_for_render, guitar_part_for_render, without_ea
 from .bass_part import bass_line
 from .bass_video import bass_version_problem, build_bass_video, update_bass_video_after_render
 from .combine import combine_alignment
-from .ai_generated import AI_SONG_FILE, WATCH_FIRST_REASON, ai_song_kind, created_song, is_ai_generated
+from .ai_generated import AI_SONG_FILE, WATCH_FIRST_REASON, ai_song_kind, created_song, is_ai_generated, requested_key
 from .chord_doubt import CHORD_HOLD_PREFIX, chord_doubt, clear_chord_doubt, set_chord_doubt
+from .by_ear import settle_by_ear, steady_thirds, thirds_heard
 from .chord_gaps import fill_gaps_from_audio
 from .line_onsets import snap_to_vocals
 from .detect_chords import detect_chords
@@ -1104,8 +1105,13 @@ def _hold_for_tabs(work_dir: Path, final_path: Path, concern: str) -> None:
 
 
 def _tabs_concern(work_dir: Path, audio_path: Path, song: Song) -> str:
-    """Settles the song's guitar and bass from its printed tabs; why it should wait for the owner, or "". An AI song has none."""
+    """Settles the song's guitar and bass from its printed tabs; why it should wait for the owner, or "". An AI song has none:
+    its bars vote on each other instead (by_ear.py)."""
     if ai_song_kind(work_dir):
+        try:
+            settle_by_ear(Path(work_dir), Path(audio_path).name, _key_client())
+        except Exception as e:
+            log.warning("The song's guitar and bass are shown as first heard (%s: %s).", type(e).__name__, e)
         return ""
     print("Reading the song's printed tabs...")
     try:
@@ -1123,6 +1129,14 @@ def _accurate_chords(*args):
     return accurate_chord_track(*args)
 
 
+def _steady_thirds(track: ChordTrack, stem: Path, key: str) -> ChordTrack:
+    try:
+        return steady_thirds(track, thirds_heard(track, stem), key)
+    except Exception as e:
+        log.warning("A or Am: left as first heard (%s: %s).", type(e).__name__, e)
+        return track
+
+
 def _find_chords(work_dir: Path, audio_path: Path, stem: Path, song: Song, settings: Settings,
                  detect_kwargs: dict) -> tuple[ChordTrack, str]:
     """(the song's chords, why they are too uncertain for a video or ""). Four listens weighed with the published charts
@@ -1136,6 +1150,8 @@ def _find_chords(work_dir: Path, audio_path: Path, stem: Path, song: Song, setti
         found = None
     if found is not None:
         track, confidence = found
+        if is_ai_generated(work_dir):
+            track = _steady_thirds(track, stem, requested_key(work_dir))
         if confidence < CONFIDENCE_FLOOR:
             return track, set_chord_doubt(work_dir, confidence)
         clear_chord_doubt(work_dir)

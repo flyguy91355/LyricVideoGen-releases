@@ -5812,3 +5812,17 @@ Red House has no bass video: `MIN_CHORD_SHARE` refused it (56%); its bass part w
   a bar; the bass video's Tempo label kept the beat tracker's 107 (109 from the bars); the last chorus was heard as Fm where the same notes elsewhere are
   Cm and Eb (`same_notes_same_chord`; the guitar must contradict the chord, a passing bass note does not).
 - A song whose parts were settled by hand ("checked_with", no song_tabs.json) is left alone. What it can't do: arrange a piano riff for guitar.
+
+## AI songs by ear (2027-01-01)
+
+- Redoing the 48 waiting AI songs in the new layout was tried on Lane Four at Dawn. Heard unaided and scored against the printed tabs of real songs, single
+  guitar notes are hardly better than luck (Livin' on a Prayer 4%, Don't Stop Believin' 44% of few), so an AI song's guitar row is chords only, one at every
+  bar and change plus the strums heard. Bass: 85% -> 92% and 45% -> 49% right once alike bars vote (`by_ear.vote_bass`, on `bass_line`'s output).
+- `steady_thirds`: A/Am and B/Bm left open by the recording follow the same root over the whole song, then the key. `diatonic_chords` of a minor key has both
+  v and V in a set: picking from it was random per run (B in one verse, Bm in the next); the natural one wins now. Livin' 4 s, Believin' 6 s of 249 changed.
+- `settle_by_ear` writes `guitar_part.json`/`bass_part.json` with `checked_with` "its own repeats" and the raw listening as "heard".
+- The chords-only guitar row was refused the same day ("doesnt have any lead guitar and barly shows rythem"): 461 notes heard, none shown, and strums were
+  only looked for in 26 s. `riff_and_strums` replaces `chords_only`: the guitar stem and guitar+other+piano are both listened to (the 6-stem split moves
+  the guitar between them), a bar's notes are shown when 4+ bars that go alike have them, a high note both heard is a fill, a repeating high figure is the
+  lead, other bars show every strum, and a stop stays a stop. Lane Four: 0 notes + 127 strums -> 297 + 296.
+- Suno against MiniMax, one song each (styles differ): guitar on top in 90% of Storm in My Heart, 52% of Lane Four at Dawn.

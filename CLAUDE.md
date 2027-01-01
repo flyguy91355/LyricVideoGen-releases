@@ -195,9 +195,9 @@ the flagged backlog (below). Specs/plans live in `docs/superpowers/`. History: `
      strums; `guitar_picked.json` names picked stretches). **Show the owner no video until guitar and bass are
      checked note by note with SEVERAL published tabs**: `song_tabs.py`, before images: his printed PDFs in `~/PlayAlongVideoProductionTabs/<Title - Artist>/`
      (`tab_folder.py`, `tab_pdf.py` by shape) laid on its bars by the bass; the record, free sites' versions (`tab_sites.py`; never Songsterr/UG) judge; none/misfit: held
-     (`hold_without_tabs`; `song_tabs.json`; Render Anyway reads first). By hand: `published_tab.py`; **bass** (`bass_part.py`: no_vocals.wav's lowest line; chords check it; a tab's as is): `bass_video.py` -> `<song>/bassvideo/` (`VERSION_DIRS`, like `easychords`), `generate_bass_videos`.
-     Alike: chord frets once a bar; else picked notes; a heard solo wins unless tab-checked (`Note.place`).
-     `guitar_tuning.py`; off pitch: description only.
+     (`hold_without_tabs`; `song_tabs.json`; Render Anyway reads first). AI songs: `by_ear.py` (bars vote). By hand: `published_tab.py`; **bass** (`bass_part.py`: no_vocals.wav's lowest line; chords check it; a tab's as is): `bass_video.py` -> `<song>/bassvideo/` (`VERSION_DIRS`, like `easychords`), `generate_bass_videos`.
+     Alike: chord frets once a bar; else picked notes; a heard solo wins unless checked.
+     `guitar_tuning.py`.
    - **Strum row** (`strum_pattern.py`, `show_strum_pattern`): each section's majority pattern;
      down on the count. Match <80%: no row.
    - Support note (`draw_support_note`): `support_overlay_text` (blank = off) + `_subtext`, under the count-in
