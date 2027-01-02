@@ -5826,3 +5826,19 @@ Red House has no bass video: `MIN_CHORD_SHARE` refused it (56%); its bass part w
   the guitar between them), a bar's notes are shown when 4+ bars that go alike have them, a high note both heard is a fill, a repeating high figure is the
   lead, other bars show every strum, and a stop stays a stop. Lane Four: 0 notes + 127 strums -> 297 + 296.
 - Suno against MiniMax, one song each (styles differ): guitar on top in 90% of Storm in My Heart, 52% of Lane Four at Dawn.
+
+## Suno songs (2027-01-01)
+
+Owner: "so far this is a better program ... we get all the info"; "use that 20 a month and store away for later what we dont use"; "Build it". Plan:
+docs/superpowers/plans/2027-01-01-suno-songs.md.
+- First hand-run had the second Claude retype Suno's notes. `suno.call` reads the tool's own answer out of `--output-format stream-json` instead (4 s a call).
+- Real answers that shaped it: `rate_limited` on parts fetched together (waits, `_SLOW_DOWN`), "the file is being prepared" (waits), a sentence after the JSON of
+  audio-create, words in pieces ("cre", "ase"), a stem that still says requires_credit just after its song was unlocked (a credit is confirmed once only).
+- Memorizing You (free plan, test only): 12 parts, 66 MB. Our usual pruned listening confirmed 309 of Suno's 958 guitar notes; everything Basic Pitch hears (0.5/0.3, before
+  the overtone and faint-note pruning) 504, and a note one or two semitones beside only 4-29. Notes only Suno has are no better supported by the guitar part than
+  the pitch beside them (rise >10 dB and loud: 24% against 20%), so they are not written. Bass: 74 of 86 the same. Suno's word times: 96% in the timing gate.
+- Rights (help.suno.com 2416769, 2425729, 5663873): a free-plan song may not earn money, subscribing later does not change that, but a remix of one's own free-plan
+  song can with a paid download.
+- First look at the three videos found two faults. Bbm at 0:42 came from the sound alone while the guitar picked Bb, D and F: `by_ear.thirds_played` holds every
+  chord's third against Suno's notes (one of 57 chords changed). The EASY version wrote the picked accompaniment at no-capo frets between capo chords, which one
+  guitar cannot play: `GuitarPart.picking` marks bars that are their chord picked, and `lay_out_guitar` counts those from the capo; a lead keeps its frets.

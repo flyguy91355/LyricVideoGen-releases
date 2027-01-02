@@ -174,6 +174,15 @@ def _no_real_picture_checks(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_real_suno(monkeypatch):
+    """No test ever reaches Suno (suno.py): a song there costs the owner credits."""
+    def refuse(args):
+        raise AssertionError("a test reached for the real Suno")
+
+    monkeypatch.setattr("lyricvideo.suno._run_claude", refuse)
+
+
+@pytest.fixture(autouse=True)
 def _no_real_note_finding(monkeypatch):
     """No test finds a song's melody-tab notes for real by accident (Basic Pitch, pYIN and Demucs' 6-stem model take
     minutes): a run_pipeline render in a test gets no tab, as a real run does when its notes can't be had. Tests of the

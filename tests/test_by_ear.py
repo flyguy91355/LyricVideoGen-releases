@@ -107,3 +107,53 @@ def test_the_keys_own_chord_wins_every_time_and_a_moments_chord_is_not_judged_al
     track = ChordTrack([ChordEvent(0, 2, "B"), ChordEvent(2, 4, "Bm"), ChordEvent(4, 5, "B"), ChordEvent(5, 7, "Em")], key="", bpm=120)
     got = be.steady_thirds(track, [(.3, .3), (.3, .3), (.2, .9), (.5, .1)], "E minor").events
     assert [(e.start, e.label) for e in got] == [(0, "Bm"), (5, "Em")]
+
+
+def test_a_suno_song_s_bass_is_heard_in_its_own_track(tmp_path, monkeypatch):
+    from lyricvideo import suno_song
+    heard = []
+    monkeypatch.setattr(bp, "listen_to_bass", lambda path: heard.append(path.name) or BassPart([]))
+    monkeypatch.setattr(bp, "stem_for", lambda *a: tmp_path / "no_vocals.wav")
+    bp.build_bass(tmp_path / "song.mp3")
+    monkeypatch.setattr(suno_song, "write_part", lambda song, name, to: name == "bass")
+    bp.build_bass(tmp_path / "song.mp3")
+    assert heard == ["no_vocals.wav", "bass.wav"]
+
+
+def test_bars_are_written_from_the_notes_both_listeners_have():
+    bars = Bars([(i * 0.5, i % 4 + 1) for i in range(17)], 4, 1.0)
+    track = ChordTrack(events=[ChordEvent(0.0, 8.0, "G")])
+    alone = GuitarPart([Note(t * 0.5, t * 0.5 + 0.4, 55 + t, 0.9, "lead") for t in range(8)], [4.0, 5.0, 6.0, 7.0])
+    sure = alone.notes[:4]
+    out = be.riff_and_strums(alone, alone, track, bars, sure)
+    assert [n.midi for n in out.notes] == [55, 56, 57, 58]                 # the second bar's were heard by one only: strummed
+    assert out.strums and min(out.strums) >= 2.0
+
+
+def test_a_bass_note_only_one_listener_has():
+    track = ChordTrack(events=[ChordEvent(0.0, 8.0, "G")])
+    part = BassPart([BassNote(0.0, 1.0, 31), BassNote(2.0, 3.0, 38), BassNote(4.0, 5.0, 32)])
+    out = be.bass_of_both(part, [(0.02, 1.0, 43), (6.0, 7.0, 35), (2.1, 2.9, 36)], track)
+    assert [(n.start, n.midi) for n in out.notes] == [(0.0, 31), (2.0, 38), (6.0, 35)]
+
+
+def test_the_third_that_was_played_wins_over_the_one_in_the_sound():
+    track = ChordTrack(events=[ChordEvent(0, 2, "Bbm"), ChordEvent(2, 4, "Eb"), ChordEvent(4, 6, "Ebm7"), ChordEvent(6, 8, "Gm")])
+    notes = [(0.1, 1, 62), (1.0, 2, 50), (0.1, 1, 65),                     # D twice in Bbm
+             (2.1, 3, 67), (3.0, 4, 66),                                   # both thirds of Eb: left alone
+             (4.1, 5, 67)]                                                 # one note is no proof
+    assert [e.label for e in be.thirds_played(track, notes).events] == ["Bb", "Eb", "Ebm7", "Gm"]
+
+
+def test_picked_chords_are_told_from_a_lead():
+    bars = Bars([(i * 0.5, i % 4 + 1) for i in range(9)], 4, 1.0)
+    track = ChordTrack(events=[ChordEvent(0.0, 4.0, "G")])
+    picked = [Note(t * 0.5, t * 0.5 + 0.4, m, 0.9, "lead") for t, m in enumerate((43, 50, 55, 59))]
+    lead = [Note(2 + t * 0.5, 2.4 + t * 0.5, m, 0.9, "lead") for t, m in enumerate((61, 64, 66, 68))]
+    part = GuitarPart(picked + lead, [])
+    out = GuitarPart.from_json(be.riff_and_strums(part, part, track, bars, part.notes).to_json())
+    assert [out.picks(n.start) for n in out.notes] == [True] * 4 + [False] * 4
+    from lyricvideo.guitar_part import lay_out_guitar
+    shown, _strums = lay_out_guitar(out, track, bars.starts, capo=2, lead_capo=0)
+    from lyricvideo.guitar_part import STRINGS
+    assert [STRINGS[n.string] + n.fret + (2 if n.start < 2 else 0) for n in shown] == [43, 50, 55, 59, 61, 64, 66, 68]

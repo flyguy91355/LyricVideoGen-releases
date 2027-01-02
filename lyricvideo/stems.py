@@ -18,7 +18,7 @@ from .models import VERSION_DIRS, original_song_dir
 STEMS = ("no_vocals.wav", "vocals.wav")
 # Not .mp4: the finished video can carry the recording's name.
 AUDIO_SUFFIXES = (".mp3", ".m4a", ".flac", ".wav", ".ogg", ".opus", ".aac", ".wma")
-LEFTOVERS = ("*.rendering", "*.rendering-audio.m4a", ".stems_*", ".melody_tab_*", ".guitar_part_*", ".published_*")
+LEFTOVERS = ("*.rendering", "*.rendering-audio.m4a", ".stems_*", ".melody_tab_*", ".guitar_part_*", ".bass_part_*", ".published_*")
 LEFTOVER_AGE = 24 * 3600                # seconds: a file of a render still running is younger
 
 
@@ -38,7 +38,10 @@ def stem_for(song_dir: Path, audio: Path, name: str) -> Path:
 def _separate(song_dir: Path, audio: Path, folder: Path) -> None:
     """Into a temporary folder first: a run that is cut off must not leave half a song that looks complete."""
     from .separate import SeparationError, separate_vocals
+    from .suno_song import write_voice_and_music
 
+    if write_voice_and_music(song_dir, folder):
+        return
     info = song_dir / "song_info.json"
     try:
         seconds = float(json.loads(info.read_text(encoding="utf-8"))["duration"])

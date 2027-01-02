@@ -48,6 +48,10 @@ class GuitarPart:
     strummed: list[tuple[float, float]] = field(default_factory=list)
     rests: list[float] = field(default_factory=list)    # where no published version strums (published_tab.py)
     rhythm: list[tuple[float, float]] = field(default_factory=list)     # where the notes are the rhythm guitar's tab (song_tabs.py)
+    picking: list[tuple[float, float]] = field(default_factory=list)    # where the notes are the chords picked, not a lead (by_ear.py)
+
+    def picks(self, t: float) -> bool:
+        return any(a - 1e-3 <= t < b - 1e-3 for a, b in self.picking)
 
     def to_json(self) -> dict:
         return {"notes": [[round(n.start, 3), round(n.end, 3), n.midi, round(n.strength, 3), *([list(n.place), *([n.how] if n.how else [])] if n.place else [])]
@@ -55,14 +59,16 @@ class GuitarPart:
                 "strums": [round(s, 3) for s in self.strums],
                 "strummed": [[round(a, 3), round(b, 3)] for a, b in self.strummed],
                 **({"rests": [round(t, 3) for t in self.rests]} if self.rests else {}),
-                **({"rhythm": [[round(a, 3), round(b, 3)] for a, b in self.rhythm]} if self.rhythm else {})}
+                **({"rhythm": [[round(a, 3), round(b, 3)] for a, b in self.rhythm]} if self.rhythm else {}),
+                **({"picking": [[round(a, 3), round(b, 3)] for a, b in self.picking]} if self.picking else {})}
 
     @classmethod
     def from_json(cls, d: dict) -> "GuitarPart":
         return cls([Note(float(a), float(b), int(m), float(s), "lead", how=more[1] if len(more) > 1 else "",
                          place=tuple(more[0]) if more else None) for a, b, m, s, *more in d["notes"]],
                    [float(s) for s in d["strums"]], [(float(a), float(b)) for a, b in d["strummed"]],
-                   [float(t) for t in d.get("rests", [])], [(float(a), float(b)) for a, b in d.get("rhythm", [])])
+                   [float(t) for t in d.get("rests", [])], [(float(a), float(b)) for a, b in d.get("rhythm", [])],
+                   [(float(a), float(b)) for a, b in d.get("picking", [])])
 
 
 def without_overtones(notes: list[Note]) -> list[Note]:
@@ -242,7 +248,7 @@ def without_bass_line(part: GuitarPart, line) -> GuitarPart:
         near = line[max(0, bisect.bisect_right(starts, n.start + 0.12) - 3):bisect.bisect_right(starts, n.start + 0.12)]
         return any(b.midi == n.midi and n.start < b.end for b in near)
 
-    return GuitarPart([n for n in part.notes if not is_bass(n)], part.strums, part.strummed, part.rests, part.rhythm)
+    return replace(part, notes=[n for n in part.notes if not is_bass(n)])
 
 
 def lead_over_strums(notes: list[Note], strummed, chord_pitches) -> list[list[Note]]:
@@ -285,12 +291,12 @@ def _rhythm_as_strums(part: GuitarPart) -> GuitarPart:
         if in_rhythm(n.start):
             at[n.start] = at.get(n.start, 0) + 1
     chords = {t for t, count in at.items() if count >= 2}
-    return GuitarPart([n for n in part.notes if n.start not in chords], sorted({*part.strums, *chords}), part.strummed, part.rests)
+    return replace(part, notes=[n for n in part.notes if n.start not in chords], strums=sorted({*part.strums, *chords}), rhythm=[])
 
 
 def lay_out_guitar(part: GuitarPart, chord_track, bar_starts=(), capo: int = 0, solos=(), solo_notes=(), lead_capo: int | None = None):
     """(picked TabNotes, Strums) with frets counted from `capo`; `lead_capo`: where the picked notes' frets count from when that is not it
-    (owner, 2027-01-01: on an EASY version "only the capo and chords shapes would change"). `solos`: the breaks whose checked `solo_notes` (TabNotes)
+    (owner, 2027-01-01: on an EASY version "only the capo and chords shapes would change"); picked chords are the capo guitar's. `solos`: the breaks whose checked `solo_notes` (TabNotes)
     stand there instead. A strummed chord's frets are written at its first strum and at each bar; its other strums are
     ticks, so a fast rhythm stays readable. A lead line over the strumming is shown instead of it. Strummed with no known chord: the notes heard."""
     from .chord_theory import parse_chord_label
@@ -324,11 +330,15 @@ def lay_out_guitar(part: GuitarPart, chord_track, bar_starts=(), capo: int = 0, 
     picked += [n for run in lead for n in run if not in_solo(n.start) and in_strum(n.start)]
     in_lead = lambda t: any(run[0].start - 0.05 <= t < run[-1].end for run in lead)      # noqa: E731
     notes, before = [], {}                                       # before: string -> when its last note started
-    for n, s, f in place_picked(picked, lambda t: {(s, f + capo - lead_capo) for s, f in spots(chord_at(t)[1])}, lead_capo):
+    placed = []
+    for own, group in ((capo, [n for n in picked if part.picks(n.start)]), (lead_capo, [n for n in picked if not part.picks(n.start)])):
+        in_hand = lambda t, own=own: {(s, f + capo - own) for s, f in spots(chord_at(t)[1])}       # noqa: E731
+        placed += [(n, s, f, own) for n, s, f in place_picked(group, in_hand, own)]
+    for n, s, f, own in sorted(placed, key=lambda p: (p[0].start, p[1])):
         joined = n.how in ("slide", "legato") and s in before
         notes.append(TabNote(n.start, n.end, s, f, "lead", n.how, before[s]) if joined else TabNote(n.start, n.end, s, f, "lead"))
         before[s] = n.start
-        bend = n.midi - STRINGS[s] - lead_capo - f                    # a bent note: the fret, then the curve up from it
+        bend = n.midi - STRINGS[s] - own - f                    # a bent note: the fret, then the curve up from it
         if bend > 0:
             top = n.start + min(0.2, (n.end - n.start) / 2)
             notes[-1] = replace(notes[-1], end=top)

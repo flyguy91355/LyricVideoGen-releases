@@ -216,7 +216,8 @@ class PlayScreen:
             lead, strums = (), ()
         if not show_melody:
             melody = ()
-        self.lead_without_capo = lead_capo is not None and lead_capo != capo and bool(lead)
+        self.lead_without_capo = lead_capo is not None and lead_capo != capo and any(
+            guitar is None or not guitar.picks(n.start) for n in lead)
         rows = (("Guitar" if guitar is not None else "Lead", LEAD, lead, strums), ("Melody", self.accent, melody, ()))
         strings = tuple(tuning.string_names) if tuning is not None and tuning.down else tuple(STRING_NAMES)
         self.rows = [TabRow(name, color, strings, notes, struck)

@@ -84,7 +84,9 @@ def _beats(song_dir: Path, audio: Path) -> BeatGrid | None:
     try:
         return BeatGrid.from_json(json.loads((song_dir / "chord_listens.json").read_text(encoding="utf-8"))["beats"])
     except (OSError, ValueError, KeyError, TypeError):
-        return find_beats(audio)
+        from .suno_song import beats
+        theirs = beats(song_dir)
+        return BeatGrid.from_json(theirs) if theirs else find_beats(audio)
 
 
 def _made_from(song_dir: Path, audio: Path) -> list:

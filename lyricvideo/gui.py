@@ -1735,6 +1735,11 @@ class LyricVideoGUI:
             left, "Create a Song", on_first_expand=lambda: self._build_create_song_section(create_content),
         )
 
+        # My Suno Songs (suno_panel.py): new songs to pick from and stored ones.
+        self._suno_panel = None
+        suno_content, _ = self._make_collapsible_section(left, "My Suno Songs", on_first_expand=lambda: self._suno_songs())
+        self._suno_content = suno_content
+
         # The song lists (issue #7): each is ONE Treeview (a constant handful of widgets whatever the song count) whose rows
         # are scanned from work/ on a background thread the first time the section is opened -- never at launch -- and
         # re-scanned (again off the Tk thread, old rows staying up meanwhile) when invalidate() says the data changed.
@@ -2045,8 +2050,8 @@ class LyricVideoGUI:
         button_row.pack(fill="x", padx=8, pady=(4, 8))
         ctk.CTkButton(button_row, text="Create Song", command=self._on_create_song, width=110).pack(side="left")
         ctk.CTkLabel(
-            button_row, text="About $0.35. Type in Band to name a new band. Claude writes the song, MiniMax\n"
-            "sings it, then the video is made. It waits in My AI Songs to Review until you watch it.",
+            button_row, text="About 10 Suno credits. Type in Band to name a new band. Claude writes the song and\n"
+            "Suno makes two versions: listen and keep one in My Suno Songs, then make its video.",
             text_color="gray60", justify="left", anchor="w",
         ).pack(side="left", padx=10)
         self._checking_band = False
@@ -2109,7 +2114,7 @@ class LyricVideoGUI:
             known = False
         voice, style = self.create_voice_var.get(), self.create_style_var.get()
         if known:
-            self._start_create_song(voice, style, band, about)
+            self._create_suno_song(voice, style, band, about)
             return
         # A name the owner typed: MusicBrainz is asked off the Tk thread (it can take a while), then _after_band_check.
         self._checking_band = True
@@ -2136,7 +2141,44 @@ class LyricVideoGUI:
             "Band name taken", f'MusicBrainz lists a real act named "{band}".\n\nUse this name anyway?',
         ):
             return
-        self._start_create_song(voice, style, band, about)
+        self._create_suno_song(voice, style, band, about)
+
+    def _suno_songs(self):
+        """The My Suno Songs panel, built the first time it is needed."""
+        if self._suno_panel is None:
+            from .suno_panel import SunoSongs
+            self._suno_panel = SunoSongs(self, self._suno_content, lambda parent, on_select: _SongListView(
+                parent, height_px=140, extra_column=True, on_select=on_select), PROJECT_ROOT / "work")
+        return self._suno_panel
+
+    def _create_suno_song(self, voice: str, style: str, band: str, about: str) -> None:
+        panel = self._suno_songs()
+        if panel.create(voice, style, band, about, PROJECT_ROOT / "work"):
+            self.status_var.set("Suno is making the song: see My Suno Songs.")
+
+    def _start_suno_video(self, song) -> bool:
+        """Make Video on a stored Suno song: it moves into work/ and goes through the pipeline exactly like Generate."""
+        from .suno_store import take_for_video
+
+        if self._running:
+            messagebox.showinfo("Busy", "A video is being made right now. Make this one when it has finished.")
+            return False
+        try:
+            _check_disk_space(PROJECT_ROOT / "work")
+            created = take_for_video(song, PROJECT_ROOT / "work")
+        except (OSError, ValueError, RuntimeError, StopIteration) as e:
+            messagebox.showerror("Could not start", f"{type(e).__name__}: {e}")
+            return False
+        self._running = True
+        for button in (self.generate_button, self.redo_button, self.batch_button):
+            button.configure(state="disabled")
+        self.status_var.set(f"Making the video of {created.title}...")
+        self.progress_bar.set(0.0)
+        self._clear_log()
+        self._last_work_dir = created.work_dir
+        threading.Thread(target=self._run_worker, args=(created.audio_path, created.work_dir, created.title), daemon=True).start()
+        self.root.after(100, self._poll_queue)
+        return True
 
     def _start_create_song(self, voice: str, style: str, band: str, about: str, scheduled: bool = False) -> None:
         if self._running:

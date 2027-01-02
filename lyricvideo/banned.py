@@ -21,9 +21,10 @@ class SongBanned(RuntimeError):
 
 def is_banned(folder: Path) -> bool:
     folder = Path(folder)
-    if (folder / BANNED_FILE).exists():
+    if (folder / BANNED_FILE).exists() or (original_song_dir(folder) / BANNED_FILE).exists():
         return True
-    return (original_song_dir(folder) / BANNED_FILE).exists()
+    from .suno_song import free_plan
+    return free_plan(folder)                  # a song from Suno's free plan may not earn money: kept here, never uploaded
 
 
 def mark_banned(folder: Path, reason: str = "YouTube banned this video") -> Path:

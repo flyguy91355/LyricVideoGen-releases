@@ -14,6 +14,7 @@ import re
 from pathlib import Path
 
 from .ai_generated import is_ai_generated
+from . import suno_song
 from .beat_grid import BeatGrid
 from .blues_form import blues_choruses, in_blues_form
 from .chord_decide import Decided, decide, settle_repeats, song_confidence
@@ -80,7 +81,7 @@ def _heard(work_dir: Path, mix: Path, stem: Path) -> tuple[dict[str, list], Beat
             return {n: saved["listens"][n] for n in LISTEN_NAMES}, BeatGrid.from_json(saved["beats"])
     except (KeyError, TypeError, ValueError):
         pass
-    listens, beats = raw_listens(mix, stem), raw_beats(mix)
+    listens, beats = raw_listens(mix, stem), suno_song.beats(work_dir) or raw_beats(mix)
     if len(listens) == len(LISTEN_NAMES) and beats:      # a run with something missing is not kept, so the next one retries
         _save(path, key, {"listens": listens, "beats": beats})
     return listens, BeatGrid.from_json(beats) if beats else None

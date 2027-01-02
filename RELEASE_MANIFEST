@@ -22,6 +22,7 @@ docs/superpowers/plans/2026-12-13-melody-tab.md
 docs/superpowers/plans/2026-12-17-guitar-neck.md
 docs/superpowers/plans/2026-12-26-accurate-chords.md
 docs/superpowers/plans/2026-12-27-new-screen.md
+docs/superpowers/plans/2027-01-01-suno-songs.md
 docs/superpowers/specs/2026-09-06-tab-pdf-video-generator-design.md
 docs/superpowers/specs/2026-09-08-update-available-design.md
 docs/superpowers/specs/2026-09-09-chord-detection-merge-design.md
@@ -127,6 +128,10 @@ lyricvideo/song_tabs.py
 lyricvideo/stems.py
 lyricvideo/strum_pattern.py
 lyricvideo/sung_melody.py
+lyricvideo/suno.py
+lyricvideo/suno_panel.py
+lyricvideo/suno_song.py
+lyricvideo/suno_store.py
 lyricvideo/sync.py
 lyricvideo/tab_folder.py
 lyricvideo/tab_glyphs.json
@@ -300,6 +305,8 @@ tests/test_song_tabs.py
 tests/test_stems.py
 tests/test_strum_pattern.py
 tests/test_sung_melody.py
+tests/test_suno.py
+tests/test_suno_store.py
 tests/test_sync.py
 tests/test_tab_folder.py
 tests/test_tab_pdf.py

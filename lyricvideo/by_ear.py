@@ -22,6 +22,7 @@ KEEP_SHARE, ADD_SHARE = 0.3, 0.6    # of those bars that must have a note for it
 GUITAR_ALIKE, GUITAR_KEEP = 0.5, 0.4   # the guitar has more stray notes than the bass: bars must go more alike, notes come back oftener
 FEWEST_PICKED = 4                   # different moments in a bar that make it a picked one
 FILL_LOWEST, FILL_STRENGTH = 62, 0.5
+PICKED_CHORD, WITH_LOW = 0.7, 0.5   # of a bar's notes in its chord (with low notes among them): the chord picked, not a lead
 FIGURE_LOWEST = 59                  # a repeating lead figure lies from here up
 CLEAR_THIRD = 1.5                   # one third this many times the other ...
 LONG_ENOUGH = 1.5                   # seconds: a shorter chord is not judged by itself, its neighbours sound in it
@@ -103,11 +104,17 @@ def _agreed(own: set, all_bars: list[set]) -> set | None:
     return {z for z, n in votes.items() if n >= (GUITAR_KEEP if z in own else ADD_SHARE) * len(kin)}
 
 
-def riff_and_strums(part: GuitarPart, band: GuitarPart, track, bars) -> GuitarPart:
+def _in_chord(notes, chord) -> int:
+    from .bass_part import _chord_notes
+    return sum(n.midi % 12 in {m % 12 for m in _chord_notes(chord(n.start))} for n in notes)
+
+
+def riff_and_strums(part: GuitarPart, band: GuitarPart, track, bars, sure=()) -> GuitarPart:
     """The guitar row of a song no tab can check. `part`: the guitar heard by itself; `band`: guitar, keys and the rest together, since
     the splitting moves the guitar between them. A bar whose notes come back in other bars is written out note by note, from whichever
     of the two has it; a clear high note both heard is the lead's fill. Every other bar is its chord, struck where strikes were heard
-    and bars alike agree, and at each change."""
+    and bars alike agree, and at each change. `sure`: notes a second listener has too (a Suno song's): a bar with enough of them
+    is written out from them alone, whether it comes back or not."""
     events = [e for e in track.events if e.end > e.start and e.label != "N"]
     if not events:
         return GuitarPart([], [], [])
@@ -125,7 +132,7 @@ def riff_and_strums(part: GuitarPart, band: GuitarPart, track, bars) -> GuitarPa
                 out.setdefault(i, {})[n.midi] = n
         return out
 
-    heard = [by_slot(part.notes), by_slot(band.notes)]
+    heard, sure = [by_slot(part.notes), by_slot(band.notes)], by_slot(sure)
     in_bar = lambda slots, a: {(k, m) for k in range(size) for m in slots.get(a + k, {})}                # noqa: E731
     sets = [[in_bar(slots, a) for a in whole] for slots in heard]
     struck = {i for t in band.strums if (i := _nearest(grid, t, step)) is not None}
@@ -133,6 +140,10 @@ def riff_and_strums(part: GuitarPart, band: GuitarPart, track, bars) -> GuitarPa
     notes, strums, strummed, covered = [], [], [], set()
     for b, a in enumerate(whole):
         covered |= set(range(a, a + size))
+        known = in_bar(sure, a)
+        if len({k for k, _m in known}) >= FEWEST_PICKED:
+            notes += [sure[a + k][m] for k, m in sorted(known)]
+            continue
         picked = None
         for slots, own in zip(heard, sets):
             agreed = _agreed(own[b], own)
@@ -161,13 +172,20 @@ def riff_and_strums(part: GuitarPart, band: GuitarPart, track, bars) -> GuitarPa
             agreed = hits[b]
         strums += [grid[a + k] for k in sorted(agreed)]
     strums += [grid[i] for i in struck - covered]
+    picking = []
+    for a in whole:
+        start, stop = grid[a] - step * 0.6, grid[a + size] - step * 0.6                              # a note a hair early is its bar's
+        own = [n for n in notes if start <= n.start < stop]
+        if own and _in_chord(own, chord) >= (WITH_LOW if min(n.midi for n in own) < FIGURE_LOWEST else PICKED_CHORD) * len(own):
+            picking.append((start, stop))
     edge = [0.0, *(t for a in whole for t in (grid[a], grid[a + size])), end]
     strummed += [(x, y) for x, y in zip(edge[::2], edge[1::2]) if y - x > 0.05]                      # outside the whole bars
     inside = lambda t: any(x - 0.02 <= t < y - 0.02 for x, y in strummed)       # noqa: E731
     for t in sorted({*(e.start for e in events), *bars.starts}):
         if inside(t) and not any(abs(s - t) < 0.2 for s in strums):
             strums.append(t)
-    return GuitarPart(sorted(notes, key=lambda n: (n.start, n.midi)), sorted(t for t in strums if chord(t) != "N"), sorted(strummed))
+    return GuitarPart(sorted(notes, key=lambda n: (n.start, n.midi)), sorted(t for t in strums if chord(t) != "N"), sorted(strummed),
+                      picking=picking)
 
 
 def steady_thirds(track, thirds, key: str = ""):
@@ -205,6 +223,25 @@ def steady_thirds(track, thirds, key: str = ""):
     return replace(track, events=events)
 
 
+def thirds_played(track, notes):
+    """`track` with a chord's third as the notes written down by Suno have it: played twice or more, the other third never. Bbm where
+    the guitar picked Bb, D and F came from the sound alone (Memorizing You, 0:42)."""
+    from .chord_theory import QUALITY_SUFFIX, parse_chord_label
+
+    events = []
+    for e in track.events:
+        c = parse_chord_label(e.label)
+        if c is not None and c[1] in ("maj", "min", "7", "min7") and "/" not in e.label:
+            minor, major = (sum((midi - c[0]) % 12 == k and e.start - 0.06 <= start < e.end - 0.1 for start, _end, midi in notes) for k in (3, 4))
+            want = "min" if minor >= 2 and not major else "maj" if major >= 2 and not minor else None
+            if want and want != ("min" if c[1].startswith("min") else "maj"):
+                e = replace(e, label=e.label[:len(e.label) - len(QUALITY_SUFFIX[c[1]])] + QUALITY_SUFFIX[want])
+        if events and events[-1].label == e.label and abs(events[-1].end - e.start) < 0.05:
+            e = replace(events.pop(), end=e.end)
+        events.append(e)
+    return replace(track, events=events)
+
+
 def thirds_heard(track, stem: Path) -> list[tuple[float, float]]:
     """(minor third, major third) beside the loudest note of each chord, in the music without the voice."""
     import librosa
@@ -225,8 +262,9 @@ def thirds_heard(track, stem: Path) -> list[tuple[float, float]]:
     return out
 
 
-def listen_to_all(audio: Path) -> tuple[GuitarPart, GuitarPart]:
-    """(the guitar by itself, the guitar with the keys and everything else that is neither voice, bass nor drums)."""
+def listen_to_all(audio: Path) -> tuple[GuitarPart, GuitarPart, GuitarPart]:
+    """(the guitar by itself, the guitar with the keys and everything else that is neither voice, bass nor drums, every note the
+    first listening had before its faint ones and overtones were dropped: only for holding against a second listener's)."""
     import tempfile
 
     from .band_parts import split_song
@@ -234,10 +272,10 @@ def listen_to_all(audio: Path) -> tuple[GuitarPart, GuitarPart]:
 
     with tempfile.TemporaryDirectory(prefix=".guitar_part_", dir=audio.parent) as tmp:
         stems = split_song(audio, Path(tmp))
-        return listen_to_guitar(stems), _listen_together(stems)
+        return listen_to_guitar(stems), _listen_together(stems), _listen_together(stems, ("guitar",), every=True)
 
 
-def _listen_together(stems: Path) -> GuitarPart:
+def _listen_together(stems: Path, names=("guitar", "other", "piano"), every: bool = False) -> GuitarPart:
     import tempfile
 
     import numpy as np
@@ -248,7 +286,7 @@ def _listen_together(stems: Path) -> GuitarPart:
     from .in_tune import cents_off, in_tune
     from .melody_tab import _basic_pitch_model
 
-    waves = [soundfile.read(str(stems / f"{name}.wav"), always_2d=True) for name in ("guitar", "other", "piano")]
+    waves = [soundfile.read(str(stems / f"{name}.wav"), always_2d=True) for name in names]
     model, predict = _basic_pitch_model()
     with tempfile.TemporaryDirectory(prefix=".together_", dir=stems) as tmp:
         mixed = Path(tmp) / "mixed.wav"
@@ -258,13 +296,32 @@ def _listen_together(stems: Path) -> GuitarPart:
                                        minimum_frequency=75, maximum_frequency=1400, melodia_trick=True)
     onsets = np.asarray(heard["onset"], dtype=float)
     notes = [tuned.back(Note(float(s), float(e), int(p), float(a), "lead")) for s, e, p, a, _bends in events]
+    if every:
+        return GuitarPart(sorted((n for n in notes if LOWEST <= n.midi <= HIGHEST), key=lambda n: (n.start, n.midi)), [])
     return GuitarPart([n for n in join_repeats(without_overtones(notes)) if n.strength >= MIN_STRENGTH and LOWEST <= n.midi <= HIGHEST],
                       [t * tuned.slower for t, _like in find_strikes(model_frames_to_time(len(onsets)), onsets[:, LOWEST - 21:HIGHEST - 20])])
+
+
+def bass_of_both(part: BassPart, theirs, track) -> BassPart:
+    """The bass line two listeners agree on (the octave aside). A note only one of them has stays when it is in the chord and the
+    other has nothing there."""
+    from .bass_part import _chord_notes
+    from .suno_song import heard_by_both
+
+    def alone(notes):
+        return [n for n in notes if n.midi % 12 in {m % 12 for m in _chord_notes(chord(n.start))} and
+                not any(s.start < n.end - 0.05 and n.start < s.end - 0.05 for s in line)]
+
+    chord, line = _chord_at(track), heard_by_both(part.notes, theirs, same=lambda a, b: a % 12 == b % 12)
+    line += alone([n for n in part.notes if n not in line])
+    line += alone([BassNote(s, e, m) for s, e, m in theirs])
+    return BassPart(sorted(line, key=lambda n: (n.start, n.midi)))
 
 
 def settle_by_ear(work_dir: Path, audio_name: str, client=None) -> None:
     """Writes the song's guitar and bass files as its videos show them; what was heard stays in them as "heard"."""
     from .band_parts import BASS_FILE, GUITAR_FILE, VERSION, build_bass
+    from . import suno_song
     from .models import atomic_write_text, load_song
     from .time_signature import song_time_for_render
 
@@ -286,7 +343,13 @@ def settle_by_ear(work_dir: Path, audio_name: str, client=None) -> None:
         atomic_write_text(work_dir / file, json.dumps({"made_from": made_from, "checked_with": CHECKED_WITH, "part": settled.to_json(),
                                                        **{name: part.to_json() for name, part in heard.items()}}))
 
-    alone, together = saved(GUITAR_FILE, GuitarPart, "heard", "together") or listen_to_all(audio)
-    write(GUITAR_FILE, riff_and_strums(alone, together, track, bars), heard=alone, together=together)
+    theirs = {i: suno_song.notes(work_dir, i) for i in ("guitar", "bass")}
+    names = ("heard", "together", "every") if theirs["guitar"] else ("heard", "together")
+    alone, together, *every = saved(GUITAR_FILE, GuitarPart, *names) or listen_to_all(audio)
+    sure = suno_song.heard_by_both(every[0].notes, theirs["guitar"]) if theirs["guitar"] else []
+    if sure:
+        print(f"Guitar: {len(sure)} of the {len(theirs['guitar'])} notes Suno has were heard in the recording too; only those are written out.")
+    write(GUITAR_FILE, riff_and_strums(alone, together, track, bars, sure), heard=alone, together=together,
+          **({"every": every[0]} if sure else {}))
     bass = (saved(BASS_FILE, BassPart, "heard") or [None])[0] or build_bass(audio)
-    write(BASS_FILE, vote_bass(bass, track, bars), heard=bass)
+    write(BASS_FILE, vote_bass(bass_of_both(bass, theirs["bass"], track) if theirs["bass"] else bass, track, bars), heard=bass)

@@ -471,17 +471,11 @@ def new_song_folder(work_root: Path, title: str) -> Path:
     return folder
 
 
-def create_song(
-    work_root: Path, voice: str, style: str, about: str, band_name: str, anthropic_client, replicate_token: str, *,
-    roster_path: Path = ROSTER_PATH, is_taken: Callable[[str], bool] = musicbrainz_has_artist, http_client=httpx,
-    scheduled: bool = False,
-) -> CreatedSong:
-    """Writes and makes the song into a new work folder (nothing rendered yet). The folder is removed again if the song
-    could not be made. The roster records the band (a new one is added) and the song."""
+def plan_song(work_root: Path, voice: str, style: str, about: str, band_name: str, anthropic_client, *, roster_path: Path = ROSTER_PATH,
+              is_taken: Callable[[str], bool] = musicbrainz_has_artist, also_taken=()) -> tuple[dict, dict, SongPlan]:
+    """(the roster with the song's band in it, the band, the written song). Nothing is made or saved yet."""
     if not about.strip():
         raise ValueError("Say in a sentence what the song is about.")
-    if not replicate_token:
-        raise RuntimeError("REPLICATE_API_TOKEN is not set -- add it to the .env file at the repo root.")
     band_name = band_name.strip()
     if not band_name:
         raise ValueError("Pick a band or type a band name.")
@@ -495,7 +489,20 @@ def create_song(
         roster["artists"].append(band)
         print(f"New band: {band['name']} ({band['genre']}).")
     print(f"Writing the song for {band['name']}...")
-    plan = write_song(anthropic_client, voice, style, about, band, taken=taken_titles(work_root, roster))
+    plan = write_song(anthropic_client, voice, style, about, band, taken=[*taken_titles(work_root, roster), *also_taken])
+    return roster, band, plan
+
+
+def create_song(
+    work_root: Path, voice: str, style: str, about: str, band_name: str, anthropic_client, replicate_token: str, *,
+    roster_path: Path = ROSTER_PATH, is_taken: Callable[[str], bool] = musicbrainz_has_artist, http_client=httpx,
+    scheduled: bool = False,
+) -> CreatedSong:
+    """Writes and makes the song into a new work folder (nothing rendered yet). The folder is removed again if the song
+    could not be made. The roster records the band (a new one is added) and the song."""
+    if not replicate_token:
+        raise RuntimeError("REPLICATE_API_TOKEN is not set -- add it to the .env file at the repo root.")
+    roster, band, plan = plan_song(work_root, voice, style, about, band_name, anthropic_client, roster_path=roster_path, is_taken=is_taken)
     prompt = music_prompt(voice, style, band, plan)
     print(f'"{plan.title}" -- {plan.key}, {plan.bpm} BPM, chords {", ".join(plan.chords)}.')
 

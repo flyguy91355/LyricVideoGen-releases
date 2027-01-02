@@ -8,7 +8,7 @@ twice as fast in a song strummed in sixteenths. No bars to count by, or no rhyth
 from __future__ import annotations
 
 import bisect
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from .bars import Bars
 
@@ -183,7 +183,5 @@ def find_strumming(part, bars: Bars | None) -> Strumming | None:
 
 def with_pattern(part, strumming: Strumming):
     """`part` with the pattern's strums in place of those heard where the pattern is known, so both rows agree."""
-    from .guitar_part import GuitarPart
-
     known = lambda t: any(a - .06 <= t < b - .06 for a, b in strumming.covered)     # noqa: E731
-    return GuitarPart(part.notes, sorted([t for t in part.strums if not known(t)] + [s.time for s in strumming.strokes]), part.strummed, part.rests, part.rhythm)
+    return replace(part, strums=sorted([t for t in part.strums if not known(t)] + [s.time for s in strumming.strokes]))

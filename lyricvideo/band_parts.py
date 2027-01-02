@@ -19,12 +19,15 @@ VERSION = 3                         # 3: a bass not tuned down is not heard an o
 
 
 def split_song(audio_path: Path, tmp: Path) -> Path:
-    """The folder with the song's six stems, inside `tmp`."""
+    """The folder with the song's six stems, inside `tmp`. A Suno song comes with its own."""
     import subprocess
 
     from .audio_decode import find_ffmpeg
     from .separate import _run_demucs, compute_device
+    from .suno_song import write_six
 
+    if write_six(audio_path.parent, tmp / "suno"):
+        return tmp / "suno"
     song = tmp / "song.wav"
     subprocess.run([find_ffmpeg(), "-nostdin", "-v", "error", "-y", "-i", str(audio_path), "-ac", "2", "-ar", "44100",
                     str(song)], check=True)
@@ -48,6 +51,13 @@ def build_guitar(audio: Path) -> GuitarPart:
 
 
 def build_bass(audio: Path) -> BassPart:
+    import tempfile
+
+    from .suno_song import write_part
+
+    with tempfile.TemporaryDirectory(prefix=".bass_part_", dir=audio.parent) as tmp:
+        if write_part(audio.parent, "bass", Path(tmp) / "bass.wav"):        # a Suno song's own bass: no guitar's low strings in it
+            return listen_to_bass(Path(tmp) / "bass.wav")
     return listen_to_bass(stem_for(audio.parent, audio, "no_vocals.wav"))
 
 

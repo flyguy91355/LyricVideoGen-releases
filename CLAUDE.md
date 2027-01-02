@@ -209,37 +209,38 @@ the flagged backlog (below). Specs/plans live in `docs/superpowers/`. History: `
 ## EASY CHORD versions
 
 `build_capo_variant(work_dir, audio_path_override=None, settings=None, font_path=None)` renders `<slug>/easychords`
-with the owner's Settings (`Settings.load()` if none). Every call remakes it from the song as it is now: lyrics and
-timing; chords moved to capo shapes (`capo_and_shape_key()`), spelled in the SHAPE key (Dm shapes use Bb) and proved
+with the owner's Settings (`Settings.load()` if none), remade from the song as it is now: lyrics and timing; chords moved to capo shapes (`capo_and_shape_key()`), spelled in the SHAPE key (Dm shapes use Bb) and proved
 by `capo_track_matches` (pitch classes); owner verification carried over (`carried_from`); a fresh mirror of
 `images/` with each instrumental picture copied to its capo name (`fill_missing_instrumental_images` +
 `instrumental_caption_sources`, `replace_from_sources=True`). Changed content -> old mp4 set aside (`.previous.mp4`),
-folder held (`HELD_MARKER`) until the render finishes. Only chords use the capo, the lead keeps its frets (`lead_capo`); the Key badge:
+folder held (`HELD_MARKER`) until the render finishes. Only chords use the capo, a lead keeps its frets (`lead_capo`; picked chords, `GuitarPart.picking`, follow it); the Key badge:
 the original key (`key_label`); `easy_chord_capo.json` backs the title/description. `easy_chord_build_problem()` says
-why nothing would build (key unsettled or already easy, no song_info title, audio gone). run_pipeline refuses a start
+why nothing would build. run_pipeline refuses a start
 at detect_chords or earlier in an `easychords` folder, takes capo from the marker, and never applies an owner key or
 hold, uses the library, or builds a variant of it. `is_easy_key`: open C/D/E/G/A/Am/Dm/Em (F/B excluded).
 Staleness is judged in one place, `pipeline.easy_variant_problem` (read-only, cached): `easy_chord_upload_problem`'s
 key/capo checks, chords shifted by the capo, identical lyric timing; no marker = stale. After every song render
 `_update_easy_version_after_render` builds the variant when `Settings.generate_easy_chord_versions` (or Redo's Easy
 Chords box) is on and the key is hard; otherwise a stale one's mp4 is set aside and held (Flagged: `EASY_STALE_PREFIX`
-'EASY CHORD version out of date: ... Use Rebuild EASY version.'), or only set aside if the key is now easy. A stale
+'EASY CHORD version out of date: ...'), or only set aside if the key is now easy. A stale
 variant stays out of Pending even when verified, shows in Flagged while not uploaded, and `schedule_upload` refuses it
 (`EasyChordVersionStale`) before the Claude call. "Generate EASY CHORD Versions" (`easy_chord_backfill_listing`/
-`list_easy_chord_backfill_candidates`) lists passing songs the build WILL make with no current EASY video ('has no
-video'/'out of date'), notes hard-key songs waiting for a key, renders with a Settings snapshot, reports a None build
-as 'not built -- <reason>', and calls `release_memory()` per song. deep_review's EASY rebuild passes its settings.
+`list_easy_chord_backfill_candidates`) lists passing songs with no current EASY video, notes hard-key songs waiting for a
+key, reports a None build as 'not built -- <reason>'.
 
 ## Create a Song
 
-`song_maker.py`: Voice/Style/Band/About -> Claude writes title/key/BPM/chords/words (no 'a guitarist can
-play along with': chords became lyrics) -> MiniMax Music 2.6 (Replicate, $0.35/song) -> `work/<slug>/` (tagged
-mp3, `.txt` sidecar, `AI_GENERATED.txt`, `ai_song.json`) -> pipeline. Band: from `~/PlayAlongVideoProductionArtists/roster.json` (`style`/`voice`), a
-typed name (asks MusicBrainz) or Claude's. `ai_song.json` = held until Mark Verified/Upload Anyway
-(`waits_to_be_watched`); key: the asked-for one if the chords match, else the chords' if Claude reading them agrees
-`Settings.scheduled_songs_per_day` (0 off): every 20 min if idle; random voice, a `Settings.ai_song_styles` style
-(`allowed_styles`; blank = all; Style menu too), a roster band or a new one (equal odds), Claude's About on its own subject (`next_theme`: `THEMES`)
-(`plan_scheduled_song`); a used title is asked again (`title_key`); `scheduled_songs.json` counts the day (3 fails stop it).
+**Suno** (`suno.py`: the owner's own connector through `claude -p`, one allowed tool a call, answers read from the event stream; never an
+unofficial API): Claude writes title/key/BPM/chords/words (`song_maker.plan_song`; no 'a guitarist can play along with': chords became
+lyrics), Suno makes two versions -> `~/PlayAlongVideoProductionSuno/<song>/` (`suno_store.py`), GUI **My Suno Songs** (`suno_panel.py`):
+Listen, Keep (50 credits + 1 download; asks), Make Video (moves to `work/`). Spending only by his button; a key Suno never
+charges twice per call. `<song>/suno/` (`suno_song.py`: 12 parts as FLAC, words, beats, notes; never cleaned up) replaces Demucs and beat-this;
+its word times are tried first (the gate judges); a guitar note is written only if our listening has it too (`heard_by_both`); its notes settle major/minor (`thirds_played`). `free_plan`
+in suno.json = test only, never uploaded (`is_banned`); New Version = a paid cover, may be.
+Band: `~/PlayAlongVideoProductionArtists/roster.json` (`style`/`voice`), a typed name (asks MusicBrainz) or Claude's. `ai_song.json` = held
+until Mark Verified/Upload Anyway (`waits_to_be_watched`); key: the asked-for one if the chords match, else the chords' if Claude agrees.
+Scheduled songs (`Settings.scheduled_songs_per_day`, 0 = off) still use MiniMax ($0.35, `create_song`): random voice,
+an `ai_song_styles` style, band and theme (`plan_scheduled_song`, `next_theme`); `scheduled_songs.json`: 3 fails stop a day.
 
 ## Redo an Existing Song
 
@@ -286,8 +287,8 @@ NOT `images_backup_*` (auto-reused). `backup_song_outputs()` first copies the vi
 
 ## Notable pinned dependency
 
-`requirements.txt` pins `moviepy>=1.0.3,<2.0` and `decorator<5.0,>=4.0.2` (moviepy 1.0.3's decorators silently
-break under decorator 5: fps resolves to `None`); bump neither unverified.
+`requirements.txt` pins `moviepy>=1.0.3,<2.0` and `decorator<5.0,>=4.0.2` (decorator 5 breaks moviepy 1.0.3: fps
+`None`); bump neither.
 `.venv`'s Python 3.11 must be a real system install (`python3.11-tk`, deadsnakes), never `uv`'s standalone build:
 its Tk lacks Xft and breaks the GUI font.
 
@@ -297,14 +298,12 @@ its Tk lacks Xft and breaks the GUI font.
 against the unlisted `flyguy91355/LyricVideoGen-releases`, and `apply.py`
 -- allows `lyricvideo/`, `deep_review/`, `scripts/`, `tests/`, `docs/`, `requirements.txt`, `CLAUDE.md`, a bare
 top-level `*.py`/`*.sh`/`*.bat`; denies (always wins) `.env`, `songs/`, `work/`, `.venv/`. `cut_release.sh` ships that
-same set (`test_update_manifest.py` keeps them in step) plus `RELEASE_MANIFEST`; `copy_updatable_files` then
-removes allow-listed files the previous release shipped and this one does not (install-root
-`.release_manifest`, gitignored). `gui.py` checks once on launch, off Tk; a banner opens a
-modal: notes, Apply Update (confirm parented to `self._update_dialog_window`), Relaunch Now. Apply Update: refused during a render or
-upload, one at a time (`_update_apply_in_progress`); Close/X only HIDE it during an apply.
+same set plus `RELEASE_MANIFEST`; `copy_updatable_files` then
+removes allow-listed files the previous release shipped and this one does not. `gui.py` checks once on launch; a banner opens a modal: notes, Apply Update (refused during a render or
+upload, one at a time: `_update_apply_in_progress`; Close/X only HIDE it then), Relaunch Now.
 `self.top_frame` (banner `before=` anchor) must be `.pack()`ed. Cut a release with
-`scripts/cut_release.sh <version-tag> <notes-file>`: it exports committed `HEAD` (`git show`, not the working tree),
-re-applies `chmod +x` to `100755` paths; with `apply.py` stops a stale release reverting newer commits.
+`scripts/cut_release.sh <version-tag> <notes-file>`: it exports committed `HEAD` (not the working tree), keeps
+`chmod +x`; with `apply.py` stops a stale release reverting newer commits.
 
 ## YouTube upload + channel management
 

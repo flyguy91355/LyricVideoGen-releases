@@ -30,7 +30,7 @@ from .bass_video import bass_version_problem, build_bass_video, update_bass_vide
 from .combine import combine_alignment
 from .ai_generated import AI_SONG_FILE, WATCH_FIRST_REASON, ai_song_kind, created_song, is_ai_generated, requested_key
 from .chord_doubt import CHORD_HOLD_PREFIX, chord_doubt, clear_chord_doubt, set_chord_doubt
-from .by_ear import settle_by_ear, steady_thirds, thirds_heard
+from .by_ear import settle_by_ear, steady_thirds, thirds_heard, thirds_played
 from .chord_gaps import fill_gaps_from_audio
 from .line_onsets import snap_to_vocals
 from .detect_chords import detect_chords
@@ -57,6 +57,7 @@ from .cleared_log import record_cleared, record_removed
 from .redo_log import note_redo_finished, note_redo_started
 from .melody_tab import melody_tab_for_render
 from .bars import true_tempo
+from . import suno_song
 from .song_tabs import TABS_HOLD_PREFIX, settle_from_tabs
 from .time_signature import SongTime, song_time_for_render
 from .models import (
@@ -941,6 +942,13 @@ def _align_lyrics(vocals_path, work_dir, parsed_lines, flat_words, audio_duratio
         # real achieved sync percentage, not just pass/fail; None when too little was heard to judge at all.
         return [(min(a, audio_duration), min(b, audio_duration)) for a, b in result.times], concern, share
 
+    suno_times = suno_song.word_times(work_dir, flat_words)
+    if suno_times is not None:
+        result = settled({"Suno": suno_times}, "Suno")
+        if not result[1]:
+            return result
+        print("Suno's own word times did not pass the check; timing the words from the recording instead.")
+
     loudness: list[float] = []
     try:  # Whisper hallucinates words in silence; they must not anchor a line (a read failure just keeps them)
         loudness = vocal_loudness(vocals_path)
@@ -1152,6 +1160,7 @@ def _find_chords(work_dir: Path, audio_path: Path, stem: Path, song: Song, setti
         track, confidence = found
         if is_ai_generated(work_dir):
             track = _steady_thirds(track, stem, requested_key(work_dir))
+            track = thirds_played(track, [n for i in ("guitar", "bass") for n in suno_song.notes(work_dir, i)])
         if confidence < CONFIDENCE_FLOOR:
             return track, set_chord_doubt(work_dir, confidence)
         clear_chord_doubt(work_dir)
@@ -1884,6 +1893,9 @@ def run_pipeline(
     def separate() -> Path:
         from .separate import SeparationError
 
+        if suno_song.write_voice_and_music(work_dir, demucs_dir):
+            print("Using the separate voice and instruments Suno made for this song.")
+            return vocals_path
         try:
             return separate_vocals(audio_path, work_dir, expected_seconds=song_seconds())
         except SeparationError:

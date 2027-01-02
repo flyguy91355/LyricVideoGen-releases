@@ -59,7 +59,7 @@ def test_a_song_is_not_started_without_a_sentence_about_it(app, monkeypatch):
 
 def _ready(app, monkeypatch, band):
     started = []
-    monkeypatch.setattr(LyricVideoGUI, "_run_create_song", lambda self, *a: started.append(a))
+    monkeypatch.setattr(LyricVideoGUI, "_create_suno_song", lambda self, *a: started.append(a))
     monkeypatch.setattr(gui.threading, "Thread", _Inline)
     song_maker.ROSTER_PATH.parent.mkdir(parents=True, exist_ok=True)
     song_maker.ROSTER_PATH.write_text(json.dumps({"artists": [
@@ -86,7 +86,7 @@ def test_a_roster_band_starts_the_song_without_asking_musicbrainz(app, monkeypat
 
     app._on_create_song()
 
-    assert started == [("Female", "Acoustic", "Burning Ember", "a love gone wrong", False)]
+    assert started == [("Female", "Acoustic", "Burning Ember", "a love gone wrong")]
 
 
 def test_a_typed_name_a_real_act_has_is_used_only_if_the_owner_says_so(app, monkeypatch):
@@ -100,7 +100,7 @@ def test_a_typed_name_a_real_act_has_is_used_only_if_the_owner_says_so(app, monk
 
     monkeypatch.setattr(gui.messagebox, "askyesno", lambda title, text: True)
     app._on_create_song()
-    assert started == [("Female", "Acoustic", "Burning Embers", "a love gone wrong", False)]
+    assert started == [("Female", "Acoustic", "Burning Embers", "a love gone wrong")]
 
 
 def test_a_free_typed_name_starts_at_once_and_an_unchecked_one_asks(app, monkeypatch):
