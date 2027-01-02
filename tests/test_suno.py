@@ -203,3 +203,9 @@ def test_fetching_takes_up_where_it_stopped_and_pays_once(tmp_path, monkeypatch)
     assert set(suno_song.parts(song)) == {"guitar", "vocals"}
     with pytest.raises(ValueError):
         suno_song.fetch_song("b", song, spend=True, say=lambda s: None)
+
+
+def test_strings_struck_together_get_one_moment():
+    ours = [Note(1.0, 1.4, 60, 0.9, "lead"), Note(1.059, 1.5, 64, 0.9, "lead")]       # heard a little apart
+    both = suno_song.heard_by_both(ours, [(1.02, 1.4, 60), (1.02, 1.4, 64)], their_time=True)
+    assert [(n.start, n.midi) for n in both] == [(1.02, 60), (1.02, 64)]

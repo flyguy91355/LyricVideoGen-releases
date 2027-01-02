@@ -346,7 +346,7 @@ def settle_by_ear(work_dir: Path, audio_name: str, client=None) -> None:
     theirs = {i: suno_song.notes(work_dir, i) for i in ("guitar", "bass")}
     names = ("heard", "together", "every") if theirs["guitar"] else ("heard", "together")
     alone, together, *every = saved(GUITAR_FILE, GuitarPart, *names) or listen_to_all(audio)
-    sure = suno_song.heard_by_both(every[0].notes, theirs["guitar"]) if theirs["guitar"] else []
+    sure = suno_song.heard_by_both(every[0].notes, theirs["guitar"], their_time=True) if theirs["guitar"] else []
     if sure:
         print(f"Guitar: {len(sure)} of the {len(theirs['guitar'])} notes Suno has were heard in the recording too; only those are written out.")
     write(GUITAR_FILE, riff_and_strums(alone, together, track, bars, sure), heard=alone, together=together,

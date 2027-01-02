@@ -234,8 +234,8 @@ key, reports a None build as 'not built -- <reason>'.
 unofficial API): Claude writes title/key/BPM/chords/words (`song_maker.plan_song`; no 'a guitarist can play along with': chords became
 lyrics), Suno makes two versions -> `~/PlayAlongVideoProductionSuno/<song>/` (`suno_store.py`), GUI **My Suno Songs** (`suno_panel.py`):
 Listen, Keep (50 credits + 1 download; asks), Make Video (moves to `work/`). Spending only by his button; a key Suno never
-charges twice per call. `<song>/suno/` (`suno_song.py`: 12 parts as FLAC, words, beats, notes; never cleaned up) replaces Demucs and beat-this;
-its word times are tried first (the gate judges); a guitar note is written only if our listening has it too (`heard_by_both`); its notes settle major/minor (`thirds_played`). `free_plan`
+charges twice per call. `<song>/suno/` (`suno_song.py`: 12 FLAC parts, words, beats, notes; never cleaned up) replaces Demucs and beat-this;
+its word times are tried first (the gate judges); a guitar note is written only if we hear it too (`heard_by_both`, at Suno's time); its notes settle major/minor (`thirds_played`). `free_plan`
 in suno.json = test only, never uploaded (`is_banned`); New Version = a paid cover, may be.
 Band: `~/PlayAlongVideoProductionArtists/roster.json` (`style`/`voice`), a typed name (asks MusicBrainz) or Claude's. `ai_song.json` = held
 until Mark Verified/Upload Anyway (`waits_to_be_watched`); key: the asked-for one if the chords match, else the chords' if Claude agrees.
@@ -288,7 +288,7 @@ NOT `images_backup_*` (auto-reused). `backup_song_outputs()` first copies the vi
 ## Notable pinned dependency
 
 `requirements.txt` pins `moviepy>=1.0.3,<2.0` and `decorator<5.0,>=4.0.2` (decorator 5 breaks moviepy 1.0.3: fps
-`None`); bump neither.
+`None`); pinned.
 `.venv`'s Python 3.11 must be a real system install (`python3.11-tk`, deadsnakes), never `uv`'s standalone build:
 its Tk lacks Xft and breaks the GUI font.
 

@@ -10,6 +10,7 @@ import os
 import re
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from difflib import SequenceMatcher
 from pathlib import Path
 
@@ -238,12 +239,14 @@ def word_times(song_dir: Path, lyrics: list[str]) -> list[tuple[float, float]] |
     return times
 
 
-def heard_by_both(ours, theirs, same=lambda a, b: a == b):
-    """The notes of `ours` that Suno has too: the same pitch, as good as the same moment, each of Suno's used once."""
+def heard_by_both(ours, theirs, same=lambda a, b: a == b, their_time: bool = False):
+    """The notes of `ours` that Suno has too: the same pitch, as good as the same moment, each of Suno's used once. `their_time`: each at
+    Suno's moment; strings struck together are heard hundredths apart, and two of them could land on one string ("52")."""
     left, out = sorted(theirs), []
     for n in sorted(ours, key=lambda n: n.start):
         near = [t for t in left if abs(t[0] - n.start) <= SAME_TIME and same(t[2], n.midi)]
         if near:
-            left.remove(min(near, key=lambda t: abs(t[0] - n.start)))
-            out.append(n)
+            match = min(near, key=lambda t: abs(t[0] - n.start))
+            left.remove(match)
+            out.append(replace(n, start=match[0], end=max(n.end, match[0] + 0.05)) if their_time else n)
     return out

@@ -5842,3 +5842,5 @@ docs/superpowers/plans/2027-01-01-suno-songs.md.
 - First look at the three videos found two faults. Bbm at 0:42 came from the sound alone while the guitar picked Bb, D and F: `by_ear.thirds_played` holds every
   chord's third against Suno's notes (one of 57 chords changed). The EASY version wrote the picked accompaniment at no-capo frets between capo chords, which one
   guitar cannot play: `GuitarPart.picking` marks bars that are their chord picked, and `lay_out_guitar` counts those from the capo; a lead keeps its frets.
+- The first paid song (Memorizing You, a cover: 10 credits, then 50 + 1 download) showed "52" on one string: we hear strings struck together up to 0.06 s apart,
+  outside TOGETHER_SECONDS, and two landed on one string (3 places a video). Confirmed notes take Suno's time, where a strike is one moment: none left.
